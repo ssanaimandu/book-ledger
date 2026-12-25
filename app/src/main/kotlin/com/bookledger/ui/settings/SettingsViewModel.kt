@@ -33,6 +33,7 @@ data class SettingsUiState(
     val isTestingHomeServer: Boolean = false,
     val homeServerTestMessage: String? = null,
     val isHomeServerBackupRunning: Boolean = false,
+    val showHomeServerBackupDialog: Boolean = false,
     val showHomeServerRestoreDialog: Boolean = false,
     val engineOrder: List<CoverRecognitionEngine> = RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER,
     val geminiModels: List<String> = RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS,
@@ -132,15 +133,23 @@ class SettingsViewModel(
         }
     }
 
-    fun backupToHomeServer() {
+    fun requestHomeServerBackupDialog() {
+        _uiState.update { it.copy(showHomeServerBackupDialog = true) }
+    }
+
+    fun dismissHomeServerBackupDialog() {
+        _uiState.update { it.copy(showHomeServerBackupDialog = false) }
+    }
+
+    fun confirmHomeServerBackup(passphrase: String) {
         val syncManager = homeServerBackupSyncManager ?: return
+        _uiState.update { it.copy(showHomeServerBackupDialog = false, isHomeServerBackupRunning = true) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isHomeServerBackupRunning = true) }
-            syncManager.backupNow(mode = "manual").fold(
+            syncManager.backupEncryptedNow(passphrase = passphrase, mode = "manual").fold(
                 onSuccess = { outcome ->
                     val message = when (outcome) {
                         is HomeServerBackupOutcome.Uploaded ->
-                            "홈서버 백업 완료: 도서 ${outcome.snapshot.bookCount}권 (${outcome.snapshot.filename})"
+                            "암호화 백업 완료: 도서 ${outcome.snapshot.bookCount}권 (${outcome.snapshot.filename})"
                         HomeServerBackupOutcome.SkippedEmpty ->
                             "도서가 0권이어서 자동 백업을 건너뛰었습니다."
                     }
@@ -159,6 +168,10 @@ class SettingsViewModel(
         }
     }
 
+    fun backupToHomeServer() {
+        requestHomeServerBackupDialog()
+    }
+
     fun requestHomeServerRestoreDialog() {
         _uiState.update { it.copy(showHomeServerRestoreDialog = true) }
     }
@@ -167,15 +180,21 @@ class SettingsViewModel(
         _uiState.update { it.copy(showHomeServerRestoreDialog = false) }
     }
 
-    fun confirmHomeServerRestore() {
+    fun confirmHomeServerRestore(passphrase: String) {
         val syncManager = homeServerBackupSyncManager ?: return
         _uiState.update { it.copy(showHomeServerRestoreDialog = false, isHomeServerBackupRunning = true) }
         viewModelScope.launch {
-            syncManager.restoreLatest().fold(
-                onSuccess = { counts ->
+            syncManager.restoreLatestEncrypted(passphrase).fold(
+                onSuccess = { summary ->
+                    val extra = buildList {
+                        if (summary.restoredCovers > 0) add("표지 ${summary.restoredCovers}장")
+                        if (summary.restoredSettings) add("설정 포함")
+                        if (!summary.wasEncrypted) add("기존 평문 백업")
+                    }.joinToString(", ")
+                    val suffix = if (extra.isNotEmpty()) " ($extra)" else ""
                     _effects.send(
                         SettingsUiEffect.ShowSnackbar(
-                            "홈서버 복원 완료: 도서 ${counts.books}권, 기록 ${counts.readingLogs}건"
+                            "홈서버 복원 완료: 도서 ${summary.counts.books}권, 기록 ${summary.counts.readingLogs}건$suffix"
                         )
                     )
                 },

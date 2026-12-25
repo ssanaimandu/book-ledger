@@ -66,6 +66,7 @@ services:
       - DATA_DIR=/app/data
       - MAX_BACKUP_SNAPSHOTS=30
       - MAX_UPLOAD_BYTES=5242880
+      - MAX_BACKUP_BYTES=26214400
       - RATE_LIMIT_PER_MIN=60
       - VISION_RATE_LIMIT_PER_MIN=15
     volumes:

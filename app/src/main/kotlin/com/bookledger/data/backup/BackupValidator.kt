@@ -6,7 +6,10 @@ import com.bookledger.domain.model.SessionStatus
 
 object BackupValidator {
 
-    fun validate(envelope: BackupEnvelope): Result<BackupEnvelope> = runCatching {
+    fun validate(
+        envelope: BackupEnvelope,
+        preserveCoverPaths: Boolean = false
+    ): Result<BackupEnvelope> = runCatching {
         require(envelope.formatVersion in 1..BackupEnvelope.CURRENT_FORMAT_VERSION) {
             "지원하지 않는 백업 포맷 버전입니다: ${envelope.formatVersion}"
         }
@@ -69,7 +72,11 @@ object BackupValidator {
         val normalizedBooks = books.map { book ->
             book.copy(
                 isbn13 = book.isbn13?.takeIf { it.isNotBlank() },
-                coverLocalPath = null // Reset local cache path on restore
+                coverLocalPath = if (preserveCoverPaths) {
+                    book.coverLocalPath?.takeIf { it.isNotBlank() }
+                } else {
+                    null // Reset local cache path on plain JSON restore
+                }
             )
         }
 

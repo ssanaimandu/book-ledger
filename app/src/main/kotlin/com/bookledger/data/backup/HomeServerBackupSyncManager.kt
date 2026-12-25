@@ -1,7 +1,14 @@
 package com.bookledger.data.backup
 
+import com.bookledger.data.local.file.CoverImageManager
+import com.bookledger.data.local.prefs.UserPreferencesRepository
 import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.data.remote.homeserver.HomeServerClient
+import com.bookledger.domain.model.ApiKeysConfig
+import com.bookledger.domain.model.CoverRecognitionEngine
+import com.bookledger.domain.model.HomeServerConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 sealed interface HomeServerBackupOutcome {
@@ -9,9 +16,18 @@ sealed interface HomeServerBackupOutcome {
     data object SkippedEmpty : HomeServerBackupOutcome
 }
 
+data class FullRestoreSummary(
+    val counts: BackupCounts,
+    val restoredCovers: Int,
+    val restoredSettings: Boolean,
+    val wasEncrypted: Boolean
+)
+
 class HomeServerBackupSyncManager(
     private val backupManager: BackupManager,
-    private val homeServerClient: HomeServerClient
+    private val homeServerClient: HomeServerClient,
+    private val userPreferences: UserPreferencesRepository? = null,
+    private val coverImageManager: CoverImageManager? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -32,9 +48,165 @@ class HomeServerBackupSyncManager(
             .map { HomeServerBackupOutcome.Uploaded(it) }
     }
 
+    suspend fun backupEncryptedNow(
+        passphrase: String,
+        mode: String = "manual"
+    ): Result<HomeServerBackupOutcome> {
+        if (passphrase.length < EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH) {
+            return Result.failure(
+                IllegalArgumentException("백업 암호는 ${EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH}자 이상 입력해 주세요.")
+            )
+        }
+
+        val rawJson = runCatching { backupManager.exportToJson() }
+            .getOrElse { return Result.failure(it) }
+
+        val envelope = runCatching { json.decodeFromString<BackupEnvelope>(rawJson) }
+            .getOrElse { return Result.failure(it) }
+
+        if (mode == "auto" && envelope.counts.books == 0) {
+            return Result.success(HomeServerBackupOutcome.SkippedEmpty)
+        }
+
+        val settingsSnapshot = captureSettingsSnapshot()
+        val covers = withContext(Dispatchers.IO) {
+            coverImageManager?.listCoverFiles()
+                ?.associate { file -> file.name to file.readBytes() }
+                .orEmpty()
+        }
+
+        val archiveBytes = runCatching {
+            EncryptedBackupArchive.packAndEncrypt(
+                passphrase = passphrase,
+                databaseJson = rawJson,
+                settings = settingsSnapshot,
+                covers = covers,
+                appVersion = envelope.appVersion,
+                dbSchemaVersion = envelope.dbSchemaVersion,
+                bookCount = envelope.counts.books
+            )
+        }.getOrElse { return Result.failure(it) }
+
+        return homeServerClient.uploadEncryptedBackup(
+            bytes = archiveBytes,
+            bookCount = envelope.counts.books,
+            schemaVersion = envelope.dbSchemaVersion,
+            appVersion = envelope.appVersion,
+            mode = mode
+        ).map { HomeServerBackupOutcome.Uploaded(it) }
+    }
+
     suspend fun restoreLatest(): Result<BackupCounts> {
         val rawJson = homeServerClient.downloadLatestBackup()
             .getOrElse { return Result.failure(it) }
         return backupManager.restoreFromJson(rawJson)
+    }
+
+    suspend fun restoreLatestEncrypted(passphrase: String): Result<FullRestoreSummary> {
+        val bytes = homeServerClient.downloadLatestBackupBytes()
+            .getOrElse { return Result.failure(it) }
+
+        if (!EncryptedBackupArchive.isEncryptedBackup(bytes)) {
+            // Backward-compatible fallback for legacy plain JSON snapshots
+            val rawJson = bytes.toString(Charsets.UTF_8)
+            return backupManager.restoreFromJson(rawJson).map { counts ->
+                FullRestoreSummary(
+                    counts = counts,
+                    restoredCovers = 0,
+                    restoredSettings = false,
+                    wasEncrypted = false
+                )
+            }
+        }
+
+        // Decrypt and validate BEFORE touching local DB, covers, or settings
+        val payload = EncryptedBackupArchive.decryptAndUnpack(bytes, passphrase)
+            .getOrElse { return Result.failure(it) }
+
+        val counts = backupManager.restoreFromJson(
+            rawJson = payload.databaseJson,
+            preserveCoverPaths = true
+        ).getOrElse { return Result.failure(it) }
+
+        var restoredCovers = 0
+        if (coverImageManager != null) {
+            withContext(Dispatchers.IO) {
+                coverImageManager.clearAllCovers()
+                payload.covers.forEach { (fileName, imageBytes) ->
+                    if (coverImageManager.writeCoverFile(fileName, imageBytes) != null) {
+                        restoredCovers++
+                    }
+                }
+            }
+        }
+
+        val restoredSettings = if (payload.settings != null && userPreferences != null) {
+            applySettingsSnapshot(payload.settings)
+            true
+        } else {
+            false
+        }
+
+        return Result.success(
+            FullRestoreSummary(
+                counts = counts,
+                restoredCovers = restoredCovers,
+                restoredSettings = restoredSettings,
+                wasEncrypted = true
+            )
+        )
+    }
+
+    private suspend fun captureSettingsSnapshot(): BackupSettingsSnapshot {
+        val prefs = userPreferences ?: return BackupSettingsSnapshot()
+        val apiKeys = prefs.getApiKeys()
+        val hs = prefs.getHomeServerConfig()
+        return BackupSettingsSnapshot(
+            dayCutoffHour = prefs.getDayCutoffHour(),
+            nlApiKey = apiKeys.nlApiKey,
+            geminiApiKey = apiKeys.geminiApiKey,
+            openRouterApiKey = apiKeys.openRouterApiKey,
+            engineOrder = prefs.getRecognitionEngineOrder().map { it.name },
+            geminiModels = prefs.getGeminiModels(),
+            openRouterModels = prefs.getOpenRouterModels(),
+            homeServerEnabled = hs.enabled,
+            homeServerBaseUrl = hs.baseUrl,
+            homeServerApiToken = hs.apiToken,
+            homeServerAutoBackup = hs.autoBackupEnabled,
+            homeServerFallbackDirect = hs.fallbackToDirectKeys
+        )
+    }
+
+    private suspend fun applySettingsSnapshot(snapshot: BackupSettingsSnapshot) {
+        val prefs = userPreferences ?: return
+        prefs.setDayCutoffHour(snapshot.dayCutoffHour.coerceIn(0, 4))
+        prefs.saveApiKeys(
+            ApiKeysConfig(
+                nlApiKey = snapshot.nlApiKey,
+                geminiApiKey = snapshot.geminiApiKey,
+                openRouterApiKey = snapshot.openRouterApiKey
+            )
+        )
+        val parsedEngines = snapshot.engineOrder.mapNotNull { name ->
+            CoverRecognitionEngine.entries.firstOrNull { it.name == name }
+        }
+        if (parsedEngines.isNotEmpty()) {
+            prefs.setRecognitionEngineOrder(parsedEngines)
+        }
+        if (snapshot.geminiModels.isNotEmpty()) {
+            prefs.setGeminiModels(snapshot.geminiModels)
+        }
+        if (snapshot.openRouterModels.isNotEmpty()) {
+            prefs.setOpenRouterModels(snapshot.openRouterModels)
+        }
+        prefs.saveHomeServerConfig(
+            HomeServerConfig(
+                enabled = snapshot.homeServerEnabled,
+                baseUrl = snapshot.homeServerBaseUrl,
+                apiToken = snapshot.homeServerApiToken,
+                autoBackupEnabled = snapshot.homeServerAutoBackup,
+                fallbackToDirectKeys = snapshot.homeServerFallbackDirect
+            )
+        )
     }
 }

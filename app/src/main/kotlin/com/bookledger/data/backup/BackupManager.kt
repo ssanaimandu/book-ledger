@@ -66,9 +66,12 @@ class BackupManager(
         parsed.counts
     }
 
-    suspend fun restoreFromJson(rawJson: String): Result<BackupCounts> = runCatching {
+    suspend fun restoreFromJson(
+        rawJson: String,
+        preserveCoverPaths: Boolean = false
+    ): Result<BackupCounts> = runCatching {
         val parsed = json.decodeFromString<BackupEnvelope>(rawJson)
-        val validated = BackupValidator.validate(parsed).getOrThrow()
+        val validated = BackupValidator.validate(parsed, preserveCoverPaths = preserveCoverPaths).getOrThrow()
 
         database.withTransaction {
             val backupDao = database.backupDao()
@@ -79,13 +82,15 @@ class BackupManager(
             backupDao.clearBooks()
 
             // Insert parent -> child preserving original IDs
-            backupDao.insertBooks(validated.data.books.map { it.toEntity() })
+            backupDao.insertBooks(validated.data.books.map { it.toEntity(preserveCoverPaths) })
             backupDao.insertBookLinks(validated.data.bookLinks.map { it.toEntity() })
             backupDao.insertSessions(validated.data.readingSessions.map { it.toEntity() })
             backupDao.insertLogs(validated.data.readingLogs.map { it.toEntity() })
         }
 
-        coverImageManager?.clearAllCovers()
+        if (!preserveCoverPaths) {
+            coverImageManager?.clearAllCovers()
+        }
         BackupCounts(
             books = validated.data.books.size,
             bookLinks = validated.data.bookLinks.size,
@@ -123,7 +128,7 @@ class BackupManager(
         updatedAt = updatedAt
     )
 
-    private fun BackupBook.toEntity() = BookEntity(
+    private fun BackupBook.toEntity(preserveCoverPaths: Boolean) = BookEntity(
         id = id,
         uuid = uuid,
         isbn13 = isbn13,
@@ -137,7 +142,7 @@ class BackupManager(
         categoryL2 = categoryL2,
         totalPages = totalPages,
         coverUrl = coverUrl,
-        coverLocalPath = null,
+        coverLocalPath = if (preserveCoverPaths) coverLocalPath else null,
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt

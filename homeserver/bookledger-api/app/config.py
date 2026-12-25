@@ -16,6 +16,7 @@ class Settings:
     data_dir: Path = Path("/app/data")
     max_backup_snapshots: int = 30
     max_upload_bytes: int = 5 * 1024 * 1024
+    max_backup_bytes: int = 25 * 1024 * 1024
     rate_limit_per_min: int = 60
     vision_rate_limit_per_min: int = 15
     app_version: str = "1.0.0"
@@ -44,6 +45,7 @@ class Settings:
             data_dir=Path(os.getenv("DATA_DIR", "/app/data")),
             max_backup_snapshots=max(1, int(os.getenv("MAX_BACKUP_SNAPSHOTS", "30"))),
             max_upload_bytes=max(1024, int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))),
+            max_backup_bytes=max(1024, int(os.getenv("MAX_BACKUP_BYTES", str(25 * 1024 * 1024)))),
             rate_limit_per_min=max(1, int(os.getenv("RATE_LIMIT_PER_MIN", "60"))),
             vision_rate_limit_per_min=max(1, int(os.getenv("VISION_RATE_LIMIT_PER_MIN", "15"))),
             app_version=os.getenv("APP_VERSION", "1.0.0").strip() or "1.0.0",

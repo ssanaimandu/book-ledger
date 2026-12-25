@@ -12,6 +12,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -127,6 +128,36 @@ class HomeServerClient(
         }
         ensureSuccess(response)
         response.bodyAsText()
+    }
+
+    suspend fun uploadEncryptedBackup(
+        bytes: ByteArray,
+        bookCount: Int,
+        schemaVersion: Int,
+        appVersion: String,
+        mode: String = "manual"
+    ): Result<HomeServerBackupSnapshotDto> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = visionHttpClient.post("${cfg.normalizedBaseUrl}/api/backups") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+            header("X-BookLedger-Book-Count", bookCount.toString())
+            header("X-BookLedger-Schema-Version", schemaVersion.toString())
+            header("X-BookLedger-App-Version", appVersion)
+            parameter("mode", mode)
+            contentType(ContentType.Application.OctetStream)
+            setBody(bytes)
+        }
+        ensureSuccess(response)
+        json.decodeFromString(HomeServerBackupSnapshotDto.serializer(), response.bodyAsText())
+    }
+
+    suspend fun downloadLatestBackupBytes(): Result<ByteArray> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = visionHttpClient.get("${cfg.normalizedBaseUrl}/api/backups/latest") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+        }
+        ensureSuccess(response)
+        response.readRawBytes()
     }
 
     private suspend fun requireConfiguredConfig(): HomeServerConfig {

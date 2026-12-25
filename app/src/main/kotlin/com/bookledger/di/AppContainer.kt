@@ -158,7 +158,9 @@ class DefaultAppContainer(context: Context) : AppContainer {
     override val homeServerBackupSyncManager: HomeServerBackupSyncManager by lazy {
         HomeServerBackupSyncManager(
             backupManager = backupManager,
-            homeServerClient = homeServerClient
+            homeServerClient = homeServerClient,
+            userPreferences = userPreferences,
+            coverImageManager = coverImageManager
         )
     }
 }

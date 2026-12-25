@@ -67,6 +67,25 @@ class CoverImageManager(
         runCatching { coversDir.deleteRecursively() }
     }
 
+    fun listCoverFiles(): List<File> =
+        coversDir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.sortedBy { it.name }
+            .orEmpty()
+
+    fun writeCoverFile(fileName: String, bytes: ByteArray): String? {
+        if (fileName.isBlank() || fileName.contains('/') || fileName.contains('\\') || fileName.contains("..")) {
+            return null
+        }
+        return runCatching {
+            val relativePath = "$COVERS_FOLDER/$fileName"
+            val outputFile = File(context.filesDir, relativePath)
+            outputFile.parentFile?.mkdirs()
+            outputFile.writeBytes(bytes)
+            relativePath
+        }.getOrNull()
+    }
+
     private fun scaleDownIfNeeded(bitmap: Bitmap, maxWidth: Int): Bitmap {
         if (bitmap.width <= maxWidth) return bitmap
         val ratio = maxWidth.toFloat() / bitmap.width.toFloat()

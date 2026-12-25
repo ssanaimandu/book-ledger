@@ -86,6 +86,7 @@ class BookLedgerApiTests(unittest.TestCase):
             data_dir=Path(self._tmp.name),
             max_backup_snapshots=2,
             max_upload_bytes=50_000,
+            max_backup_bytes=60_000,
             rate_limit_per_min=100,
             vision_rate_limit_per_min=2,
         )
@@ -253,6 +254,51 @@ class BookLedgerApiTests(unittest.TestCase):
 
             bad_name = client.get("/api/backups/..%2Fsecret.json", headers=self.headers)
             self.assertIn(bad_name.status_code, (400, 404))
+
+    def test_encrypted_backup_blbak_round_trip_and_guards(self) -> None:
+        blob = b"BLBK\x01" + bytes(range(64))
+        with TestClient(self.app) as client:
+            r = client.post(
+                "/api/backups?mode=manual",
+                headers={
+                    **self.headers,
+                    "Content-Type": "application/octet-stream",
+                    "X-BookLedger-Book-Count": "5",
+                    "X-BookLedger-Schema-Version": "1",
+                    "X-BookLedger-App-Version": "1.1.0-rc.2",
+                },
+                content=blob,
+            )
+            self.assertEqual(r.status_code, 201)
+            meta = r.json()
+            self.assertTrue(meta["filename"].endswith(".blbak"))
+            self.assertEqual(meta["bookCount"], 5)
+
+            latest = client.get("/api/backups/latest", headers=self.headers)
+            self.assertEqual(latest.status_code, 200)
+            self.assertEqual(latest.headers["content-type"], "application/octet-stream")
+            self.assertEqual(latest.content, blob)
+
+            # Auto backup with 0 books over existing valid .blbak -> 409
+            r_guard = client.post(
+                "/api/backups?mode=auto",
+                headers={
+                    **self.headers,
+                    "Content-Type": "application/octet-stream",
+                    "X-BookLedger-Book-Count": "0",
+                },
+                content=b"BLBK\x01empty",
+            )
+            self.assertEqual(r_guard.status_code, 409)
+
+            # Oversized backup -> 413
+            oversized = b"BLBK\x01" + (b"z" * self.settings.max_backup_bytes)
+            r_big = client.post(
+                "/api/backups?mode=manual",
+                headers={**self.headers, "Content-Type": "application/octet-stream"},
+                content=oversized,
+            )
+            self.assertEqual(r_big.status_code, 413)
 
     def test_cover_upload_and_fetch(self) -> None:
         jpg = make_jpeg_bytes()

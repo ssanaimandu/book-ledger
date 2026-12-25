@@ -5,17 +5,20 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.db.entity.BookEntity
+import com.bookledger.data.local.file.CoverImageManager
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.domain.model.HomeServerConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -126,5 +129,85 @@ class HomeServerBackupSyncManagerTest {
         assertTrue(restoreResult.isSuccess)
         assertEquals(1, restoreResult.getOrThrow().books)
         assertEquals("클린 코드", database.backupDao().getAllBooks().single().title)
+    }
+
+    @Test
+    fun encryptedBackupIncludesCoversAndWrongPassphraseKeepsLocalData() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val coverManager = CoverImageManager(context)
+        coverManager.clearAllCovers()
+        val coverBytes = byteArrayOf(10, 20, 30, 40, 50)
+        val coverRelPath = coverManager.writeCoverFile("book-enc-1.webp", coverBytes)!!
+
+        database.bookDao().insert(
+            BookEntity(
+                uuid = "book-enc-1",
+                isbn13 = "9788966260959",
+                title = "암호화 테스트 책",
+                author = "저자",
+                categoryL1 = "기술과학",
+                totalPages = 300,
+                coverLocalPath = coverRelPath,
+                source = "NATIONAL_LIBRARY",
+                createdAt = 1_000L,
+                updatedAt = 1_000L
+            )
+        )
+
+        var storedArchive: ByteArray? = null
+        val engine = MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/api/backups")) {
+                val uploaded = req.body.toByteArray()
+                storedArchive = uploaded
+                assertEquals("1", req.headers["X-BookLedger-Book-Count"])
+                respond(
+                    content = """{"filename":"bookledger_backup_20261225_221500.blbak","sourceMode":"manual","schemaVersion":1,"appVersion":"1.0.0","bookCount":1,"sizeBytes":${uploaded.size},"sha256":"abc","createdAt":1000}""",
+                    status = HttpStatusCode.Created,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            } else {
+                respond(
+                    content = storedArchive!!,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.OctetStream.toString())
+                )
+            }
+        }
+
+        val syncManager = HomeServerBackupSyncManager(
+            backupManager = backupManager,
+            homeServerClient = HomeServerClient(
+                httpClient = HttpClient(engine),
+                visionHttpClient = HttpClient(engine),
+                configProvider = { config }
+            ),
+            coverImageManager = coverManager
+        )
+
+        val up = syncManager.backupEncryptedNow(passphrase = "my-secret-pass")
+        assertTrue("upload failed: ${up.exceptionOrNull()}", up.isSuccess)
+        assertTrue(EncryptedBackupArchive.isEncryptedBackup(storedArchive!!))
+
+        // Wipe local DB and covers
+        database.backupDao().clearBooks()
+        coverManager.clearAllCovers()
+
+        // Wrong passphrase must fail and leave DB empty (not corrupted)
+        val badRestore = syncManager.restoreLatestEncrypted("wrong-pass")
+        assertTrue(badRestore.isFailure)
+        assertEquals(0, database.backupDao().getAllBooks().size)
+
+        // Correct passphrase restores DB + cover path + cover file bytes
+        val goodRestore = syncManager.restoreLatestEncrypted("my-secret-pass")
+        assertTrue(goodRestore.isSuccess)
+        val summary = goodRestore.getOrThrow()
+        assertTrue(summary.wasEncrypted)
+        assertEquals(1, summary.counts.books)
+        assertEquals(1, summary.restoredCovers)
+        val restoredBook = database.backupDao().getAllBooks().single()
+        assertEquals("암호화 테스트 책", restoredBook.title)
+        assertEquals(coverRelPath, restoredBook.coverLocalPath)
+        val restoredCoverFile = coverManager.resolveCoverFile(coverRelPath)!!
+        assertArrayEquals(coverBytes, restoredCoverFile.readBytes())
     }
 }

@@ -21,8 +21,9 @@ from app.services.book_lookup import BookLookupService, normalize_isbn13
 from app.services.litellm_client import LiteLLMClient
 
 KST = timezone(timedelta(hours=9))
-BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.json$")
+BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.(json|blbak)$")
 COVER_KEY_RE = re.compile(r"^[a-zA-Z0-9_-]{4,80}$")
+ENCRYPTED_BACKUP_MAGIC = b"BLBK"
 
 FORMAT_TO_MEDIA_TYPE = {
     "JPEG": ("image/jpeg", ".jpg"),
@@ -170,33 +171,53 @@ def create_app(
     async def upload_backup(
         request: Request,
         mode: str = Query(default="manual", pattern="^(auto|manual)$"),
+        x_bookledger_book_count: str | None = Header(default=None),
+        x_bookledger_schema_version: str | None = Header(default=None),
+        x_bookledger_app_version: str | None = Header(default=None),
     ) -> dict[str, Any]:
         raw = await request.body()
         if not raw:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty backup body.")
-        if len(raw) > cfg.max_upload_bytes:
+        if len(raw) > cfg.max_backup_bytes:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Backup exceeds max upload size ({cfg.max_upload_bytes} bytes).",
-            )
-        try:
-            envelope = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON backup payload."
-            ) from exc
-
-        if not isinstance(envelope, dict):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Backup root must be a JSON object."
+                detail=f"Backup exceeds max upload size ({cfg.max_backup_bytes} bytes).",
             )
 
-        counts = envelope.get("counts") if isinstance(envelope.get("counts"), dict) else {}
-        data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
-        books_list = data.get("books") if isinstance(data.get("books"), list) else []
-        book_count = int(counts.get("books") if isinstance(counts.get("books"), int) else len(books_list))
-        schema_version = int(envelope.get("dbSchemaVersion") or 1)
-        app_version = str(envelope.get("appVersion") or "unknown")[:40]
+        is_encrypted = raw.startswith(ENCRYPTED_BACKUP_MAGIC)
+        if is_encrypted:
+            def _parse_int_header(val: str | None, default: int) -> int:
+                if val is None:
+                    return default
+                try:
+                    return max(0, int(val.strip()))
+                except ValueError:
+                    return default
+
+            book_count = _parse_int_header(x_bookledger_book_count, 0)
+            schema_version = max(1, _parse_int_header(x_bookledger_schema_version, 1))
+            app_version = (x_bookledger_app_version or "unknown").strip()[:40] or "unknown"
+            ext = ".blbak"
+        else:
+            try:
+                envelope = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON backup payload."
+                ) from exc
+
+            if not isinstance(envelope, dict):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail="Backup root must be a JSON object."
+                )
+
+            counts = envelope.get("counts") if isinstance(envelope.get("counts"), dict) else {}
+            data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+            books_list = data.get("books") if isinstance(data.get("books"), list) else []
+            book_count = int(counts.get("books") if isinstance(counts.get("books"), int) else len(books_list))
+            schema_version = int(envelope.get("db_schema_version") or envelope.get("dbSchemaVersion") or 1)
+            app_version = str(envelope.get("app_version") or envelope.get("appVersion") or "unknown")[:40]
+            ext = ".json"
 
         if mode == "auto" and book_count == 0 and await db.count_valid_backups() > 0:
             raise HTTPException(
@@ -206,7 +227,7 @@ def create_app(
 
         now = datetime.now(KST)
         digest = hashlib.sha256(raw).hexdigest()
-        filename = f"bookledger_backup_{now.strftime('%Y%m%d_%H%M%S_%f')}.json"
+        filename = f"bookledger_backup_{now.strftime('%Y%m%d_%H%M%S_%f')}{ext}"
         dest = cfg.backups_dir / filename
         dest.write_bytes(raw)
 
@@ -226,6 +247,10 @@ def create_app(
     async def list_backups() -> dict[str, Any]:
         return {"snapshots": await db.list_backup_snapshots()}
 
+    def _backup_file_response(path: Path, filename: str) -> FileResponse:
+        media_type = "application/octet-stream" if filename.endswith(".blbak") else "application/json"
+        return FileResponse(path, media_type=media_type, filename=filename)
+
     @app.get("/api/backups/latest", dependencies=[Depends(require_auth)])
     async def get_latest_backup() -> FileResponse:
         meta = await db.get_latest_backup_snapshot()
@@ -234,7 +259,7 @@ def create_app(
         path = cfg.backups_dir / meta["filename"]
         if not path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup file missing.")
-        return FileResponse(path, media_type="application/json", filename=meta["filename"])
+        return _backup_file_response(path, meta["filename"])
 
     @app.get("/api/backups/{filename}", dependencies=[Depends(require_auth)])
     async def get_backup_by_name(filename: str) -> FileResponse:
@@ -246,7 +271,7 @@ def create_app(
         path = cfg.backups_dir / meta["filename"]
         if not path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup file missing.")
-        return FileResponse(path, media_type="application/json", filename=meta["filename"])
+        return _backup_file_response(path, meta["filename"])
 
     @app.put("/api/covers/{cover_key}", dependencies=[Depends(require_auth)])
     async def put_cover(cover_key: str, request: Request) -> dict[str, Any]:

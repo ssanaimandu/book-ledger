@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bookledger.data.backup.EncryptedBackupArchive
 import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.HomeServerConfig
 import java.time.LocalDateTime
@@ -101,7 +102,7 @@ fun SettingsScreen(
                 isBackupRunning = state.isHomeServerBackupRunning,
                 onSave = viewModel::saveHomeServerConfig,
                 onTestConnection = viewModel::testHomeServerConnection,
-                onBackupNow = viewModel::backupToHomeServer,
+                onBackupNow = viewModel::requestHomeServerBackupDialog,
                 onRequestRestore = viewModel::requestHomeServerRestoreDialog
             )
         }
@@ -314,23 +315,139 @@ fun SettingsScreen(
         )
     }
 
-    if (state.showHomeServerRestoreDialog) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissHomeServerRestoreDialog,
-            title = { Text("홈서버 백업 복원 확인") },
-            text = { Text("홈서버의 최신 백업으로 복원하면 현재 기기의 모든 도서와 독서 기록이 덮어씌워집니다. 계속할까요?") },
-            confirmButton = {
-                Button(onClick = viewModel::confirmHomeServerRestore) {
-                    Text("덮어쓰기 복원")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissHomeServerRestoreDialog) {
-                    Text("취소")
-                }
-            }
+    if (state.showHomeServerBackupDialog) {
+        EncryptedBackupPassphraseDialog(
+            onDismiss = viewModel::dismissHomeServerBackupDialog,
+            onConfirm = viewModel::confirmHomeServerBackup
         )
     }
+
+    if (state.showHomeServerRestoreDialog) {
+        EncryptedRestorePassphraseDialog(
+            onDismiss = viewModel::dismissHomeServerRestoreDialog,
+            onConfirm = viewModel::confirmHomeServerRestore
+        )
+    }
+}
+
+@Composable
+private fun EncryptedBackupPassphraseDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    val tooShort = passphrase.isNotEmpty() && passphrase.length < EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH
+    val mismatch = confirmPassphrase.isNotEmpty() && passphrase != confirmPassphrase
+    val canSubmit = passphrase.length >= EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH && passphrase == confirmPassphrase
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("암호화 전체 백업") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "독서 기록, 모든 설정(API 키·홈서버 설정 포함), 직접 촬영한 표지 이미지를 압축·암호화(.blbak)해 홈서버에 저장합니다. 암호는 기기에 저장되지 않으니 꼭 기억해 두세요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("백업 암호 (${EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH}자 이상)") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showPassword) "암호 숨기기" else "암호 보기"
+                            )
+                        }
+                    },
+                    isError = tooShort,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPassphrase,
+                    onValueChange = { confirmPassphrase = it },
+                    label = { Text("백업 암호 확인") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    isError = mismatch,
+                    supportingText = if (mismatch) {
+                        { Text("암호가 일치하지 않습니다.") }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(passphrase) },
+                enabled = canSubmit
+            ) {
+                Text("암호화 백업")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        }
+    )
+}
+
+@Composable
+private fun EncryptedRestorePassphraseDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("홈서버 백업 복원") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "홈서버의 최신 백업으로 복원하면 현재 기기의 모든 도서, 독서 기록, 설정, 표지 이미지가 덮어씌워집니다. 암호가 틀리면 기존 데이터는 변경되지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("백업 암호") },
+                    placeholder = { Text("기존 평문 백업은 빈칸 가능") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showPassword) "암호 숨기기" else "암호 보기"
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(passphrase) }) {
+                Text("덮어쓰기 복원")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        }
+    )
 }
 
 @Composable
