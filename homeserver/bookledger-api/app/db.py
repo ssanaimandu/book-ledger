@@ -64,6 +64,7 @@ class Database:
                 display_name TEXT NOT NULL,
                 token_hash TEXT NOT NULL UNIQUE,
                 token_prefix TEXT NOT NULL,
+                token_plain TEXT,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER
@@ -113,6 +114,11 @@ class Database:
             )
             await conn.execute("DROP TABLE cover_files")
             await conn.execute("ALTER TABLE cover_files_new RENAME TO cover_files")
+
+        async with conn.execute("PRAGMA table_info(users)") as cur:
+            user_cols = {row["name"] for row in await cur.fetchall()}
+        if user_cols and "token_plain" not in user_cols:
+            await conn.execute("ALTER TABLE users ADD COLUMN token_plain TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -367,20 +373,22 @@ class Database:
         display_name: str,
         token_hash: str,
         token_prefix: str,
+        token_plain: str,
     ) -> dict[str, Any]:
         now = int(time.time())
         await self.conn.execute(
             """
-            INSERT INTO users (user_id, display_name, token_hash, token_prefix, is_active, created_at, last_used_at)
-            VALUES (?, ?, ?, ?, 1, ?, NULL)
+            INSERT INTO users (user_id, display_name, token_hash, token_prefix, token_plain, is_active, created_at, last_used_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?, NULL)
             """,
-            (user_id, display_name, token_hash, token_prefix, now),
+            (user_id, display_name, token_hash, token_prefix, token_plain, now),
         )
         await self.conn.commit()
         return {
             "userId": user_id,
             "displayName": display_name,
             "tokenPrefix": token_prefix,
+            "token": token_plain,
             "isActive": True,
             "createdAt": now,
             "lastUsedAt": None,
@@ -390,7 +398,7 @@ class Database:
     async def list_users(self) -> list[dict[str, Any]]:
         async with self.conn.execute(
             """
-            SELECT user_id, display_name, token_prefix, is_active, created_at, last_used_at
+            SELECT user_id, display_name, token_prefix, token_plain, is_active, created_at, last_used_at
             FROM users
             ORDER BY created_at ASC, user_id ASC
             """
@@ -401,6 +409,7 @@ class Database:
                 "userId": r["user_id"],
                 "displayName": r["display_name"],
                 "tokenPrefix": r["token_prefix"],
+                "token": r["token_plain"] or r["token_prefix"],
                 "isActive": bool(r["is_active"]),
                 "createdAt": int(r["created_at"]),
                 "lastUsedAt": int(r["last_used_at"]) if r["last_used_at"] is not None else None,
@@ -439,10 +448,12 @@ class Database:
         await self.conn.commit()
         return cur.rowcount > 0
 
-    async def rotate_user_token(self, user_id: str, new_token_hash: str, new_prefix: str) -> bool:
+    async def rotate_user_token(
+        self, user_id: str, new_token_hash: str, new_prefix: str, new_token_plain: str
+    ) -> bool:
         cur = await self.conn.execute(
-            "UPDATE users SET token_hash = ?, token_prefix = ? WHERE user_id = ?",
-            (new_token_hash, new_prefix, user_id),
+            "UPDATE users SET token_hash = ?, token_prefix = ?, token_plain = ? WHERE user_id = ?",
+            (new_token_hash, new_prefix, new_token_plain, user_id),
         )
         await self.conn.commit()
         return cur.rowcount > 0

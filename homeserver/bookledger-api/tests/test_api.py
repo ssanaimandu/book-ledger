@@ -387,6 +387,11 @@ class BookLedgerApiTests(unittest.TestCase):
             wife_tok = created.json()["token"]
             wife_h = {"Authorization": f"Bearer {wife_tok}"}
 
+            # Admin list returns full tokens for both .env default and DB family users
+            users_map = {u["userId"]: u for u in client.get("/admin/api/users").json()["users"]}
+            self.assertEqual(users_map["default"]["token"], "default-tok")
+            self.assertEqual(users_map["wife"]["token"], wife_tok)
+
             h = client.get("/api/health", headers=wife_h).json()
             self.assertTrue(h["authenticated"])
             self.assertEqual(h["userId"], "wife")
@@ -408,6 +413,8 @@ class BookLedgerApiTests(unittest.TestCase):
             rotated = client.post("/admin/api/users/wife/rotate")
             self.assertEqual(rotated.status_code, 200)
             new_tok = rotated.json()["token"]
+            users_after_rot = {u["userId"]: u for u in client.get("/admin/api/users").json()["users"]}
+            self.assertEqual(users_after_rot["wife"]["token"], new_tok)
             self.assertEqual(client.get("/api/backups", headers=wife_h).status_code, 401)
             self.assertEqual(
                 client.get("/api/backups", headers={"Authorization": f"Bearer {new_tok}"}).status_code,

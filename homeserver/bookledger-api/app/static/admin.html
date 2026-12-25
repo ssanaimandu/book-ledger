@@ -162,7 +162,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>ID</th><th>이름</th><th>구분</th><th>토큰 앞자리</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr>
+              <tr><th>ID</th><th>이름</th><th>구분</th><th>토큰</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr>
             </thead>
             <tbody id="usersBody"></tbody>
           </table>
@@ -186,7 +186,7 @@
   <div class="modal-bg" id="tokenModal">
     <div class="modal">
       <h2 id="tokenModalTitle">새 토큰이 발급되었습니다</h2>
-      <p class="sub">보안을 위해 이 창을 닫으면 다시 확인할 수 없습니다. 앱의 <strong>설정 → 홈서버 연동</strong>에 붙여넣어 주세요.</p>
+      <p class="sub">앱의 <strong>설정 → 홈서버 연동</strong>에 붙여넣어 주세요. 목록에서도 언제든 전체 토큰을 다시 확인하고 복사할 수 있습니다.</p>
       <div class="token-box" id="tokenValue"></div>
       <div class="sub">서버 주소: <strong id="originHint"></strong></div>
       <div class="actions" style="margin-top:14px; justify-content:flex-end;">
@@ -320,7 +320,35 @@
         tr.append(makeCell(u.userId), makeCell(u.displayName));
         const srcTd = document.createElement("td");
         srcTd.append(makeBadge(u.source === "env" ? ".env" : "웹 관리", u.source === "env" ? "env" : ""));
-        tr.append(srcTd, makeCell(u.tokenPrefix));
+        const tokTd = document.createElement("td");
+        tokTd.style.minWidth = "220px";
+        const tokWrap = document.createElement("div");
+        tokWrap.style.display = "flex";
+        tokWrap.style.alignItems = "center";
+        tokWrap.style.gap = "6px";
+        const tokSpan = document.createElement("code");
+        tokSpan.textContent = u.token || u.tokenPrefix || "-";
+        tokSpan.style.fontSize = "12px";
+        tokSpan.style.wordBreak = "break-all";
+        tokSpan.style.background = "#f1f5f9";
+        tokSpan.style.padding = "2px 6px";
+        tokSpan.style.borderRadius = "4px";
+        tokWrap.append(tokSpan);
+        if (u.token) {
+          const cpBtn = document.createElement("button");
+          cpBtn.className = "ghost sm";
+          cpBtn.style.flexShrink = "0";
+          cpBtn.textContent = "복사";
+          cpBtn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(u.token);
+              toast(u.userId + " 토큰을 복사했습니다.");
+            } catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
+          };
+          tokWrap.append(cpBtn);
+        }
+        tokTd.append(tokWrap);
+        tr.append(srcTd, tokTd);
         const stTd = document.createElement("td");
         stTd.append(makeBadge(u.isActive ? "활성" : "비활성", u.isActive ? "ok" : "err"));
         tr.append(stTd, makeCell(fmtTime(u.lastUsedAt)));

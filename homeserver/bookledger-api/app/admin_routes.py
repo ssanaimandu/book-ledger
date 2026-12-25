@@ -124,6 +124,7 @@ def build_admin_router(
                 "userId": uid,
                 "displayName": "기본 관리자(.env)" if uid == "default" else f"{uid} (.env)",
                 "tokenPrefix": f"{tok[:6]}..." if len(tok) > 6 else "****",
+                "token": tok,
                 "isActive": True,
                 "createdAt": None,
                 "lastUsedAt": None,
@@ -159,6 +160,7 @@ def build_admin_router(
                 display_name=display_name,
                 token_hash=hash_token(token),
                 token_prefix=f"{token[:7]}...",
+                token_plain=token,
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(
@@ -188,7 +190,7 @@ def build_admin_router(
             )
         new_token = generate_user_token()
         prefix = f"{new_token[:7]}..."
-        updated = await db.rotate_user_token(user_id, hash_token(new_token), prefix)
+        updated = await db.rotate_user_token(user_id, hash_token(new_token), prefix, new_token)
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="사용자를 찾을 수 없습니다.")
         return {"ok": True, "userId": user_id, "tokenPrefix": prefix, "token": new_token}
