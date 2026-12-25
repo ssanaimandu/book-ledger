@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft drop shadow under open book -->
+    <path
+        android:fillColor="#44000000"
+        android:pathData="M27,73 C36,71 46,72 54,75 C62,72 72,71 81,73 C82,74 82,75.5 80,76 C70,75 61,76.5 54,79 C47,76.5 38,75 28,76 C26,75.5 26,74 27,73 Z" />
+
+    <!-- Hardcover back board -->
+    <path
+        android:fillColor="#4338CA"
+        android:pathData="M26,41 C26,39.3 27.3,38 29,38 L47,38 C50.5,38 52.8,39.4 54,41.6 C55.2,39.4 57.5,38 61,38 L79,38 C80.7,38 82,39.3 82,41 L82,70 C82,71.7 80.7,73 79,73 L60.5,73 C57.2,73 55.2,74.2 54,75.8 C52.8,74.2 50.8,73 47.5,73 L29,73 C27.3,73 26,71.7 26,70 Z" />
+
+    <!-- Lower cover rim highlight -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M26,68.5 L47.5,68.5 C50.8,68.5 52.8,69.7 54,71.3 C55.2,69.7 57.2,68.5 60.5,68.5 L82,68.5 L82,70 C82,71.7 80.7,73 79,73 L60.5,73 C57.2,73 55.2,74.2 54,75.8 C52.8,74.2 50.8,73 47.5,73 L29,73 C27.3,73 26,71.7 26,70 Z" />
+
+    <!-- Left cream page -->
+    <path android:pathData="M29.5,37.5 C29.5,35.8 30.8,34.6 32.5,34.8 L47.5,35.5 C50.6,35.7 52.8,37.1 54,39.6 L54,69.8 C52.4,67.7 50.1,66.6 47,66.6 L32,66.6 C30.6,66.6 29.5,65.5 29.5,64.1 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="30"
+                android:startY="36"
+                android:endX="54"
+                android:endY="68"
+                android:type="linear">
+                <item
+                    android:color="#FFFBEB"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FEF3C7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right cream page -->
+    <path android:pathData="M78.5,37.5 C78.5,35.8 77.2,34.6 75.5,34.8 L60.5,35.5 C57.4,35.7 55.2,37.1 54,39.6 L54,69.8 C55.6,67.7 57.9,66.6 61,66.6 L76,66.6 C77.4,66.6 78.5,65.5 78.5,64.1 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="36"
+                android:endX="78"
+                android:endY="68"
+                android:type="linear">
+                <item
+                    android:color="#FDE68A"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFBEB"
+                    android:offset="0.35" />
+                <item
+                    android:color="#FEF3C7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center spine crease -->
+    <path
+        android:strokeColor="#C4B5FD"
+        android:strokeWidth="1.0"
+        android:fillColor="#00000000"
+        android:pathData="M54,39.6 L54,69.8" />
+
+    <!-- Subtle page lines (left page) -->
+    <path
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M34.5,43.5 L48.5,44.2 M34.5,49.0 L48.5,49.7 M34.5,54.5 L46.0,55.1 M34.5,60.0 L44.0,60.5" />
+
+    <!-- Subtle page lines (right page, leaving room for bookmark) -->
+    <path
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M59.5,49.7 L73.5,49.0 M59.5,55.1 L73.5,54.5 M59.5,60.5 L69.5,60.0" />
+
+    <!-- Amber-Coral ribbon bookmark peeking from the right page -->
+    <path android:pathData="M64,33.5 C64,32.4 64.9,31.5 66,31.5 L70,31.5 C71.1,31.5 72,32.4 72,33.5 L72,49.5 L68,46.2 L64,49.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="64"
+                android:startY="31.5"
+                android:endX="72"
+                android:endY="49.5"
+                android:type="linear">
+                <item
+                    android:color="#FBBF24"
+                    android:offset="0.0" />
+                <item
+                    android:color="#EA580C"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Bottom bookmark tail peeking slightly below spine -->
+    <path
+        android:fillColor="#EA580C"
+        android:pathData="M52.3,71.2 L55.7,71.2 L55.7,80.2 L54,78.3 L52.3,80.2 Z" />
+</vector>

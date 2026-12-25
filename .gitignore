@@ -1,0 +1,34 @@
+# Built application files & Gradle outputs
+build/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Secrets, local configuration, and signing keys (NEVER commit)
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+key.md
+.env
+.env.*
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

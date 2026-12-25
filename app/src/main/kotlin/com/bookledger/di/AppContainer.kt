@@ -1,0 +1,124 @@
+package com.bookledger.di
+
+import android.content.Context
+import com.bookledger.BuildConfig
+import com.bookledger.data.backup.BackupManager
+import com.bookledger.data.local.db.BookLedgerDatabase
+import com.bookledger.data.local.file.CoverImageManager
+import com.bookledger.data.local.prefs.UserPreferencesRepository
+import com.bookledger.data.remote.CoverEnrichingBookLookupDataSource
+import com.bookledger.data.remote.HttpClientFactory
+import com.bookledger.data.remote.cover.CoverResolver
+import com.bookledger.data.remote.cover.IsbnCoverResolver
+import com.bookledger.data.remote.gemini.GeminiCoverRecognizer
+import com.bookledger.data.remote.nl.NationalLibraryBookLookupDataSource
+import com.bookledger.data.remote.openrouter.OpenRouterCoverRecognizer
+import com.bookledger.data.repository.BookRepository
+import com.bookledger.data.repository.StatsRepository
+import com.bookledger.domain.logic.LogicalDateProvider
+import com.bookledger.domain.lookup.BookCoverRecognizer
+import com.bookledger.domain.lookup.BookLookupDataSource
+import com.bookledger.domain.lookup.OnDeviceCoverOcr
+import com.bookledger.domain.model.BookMetadata
+import com.bookledger.ui.scanner.MlKitKoreanCoverOcr
+import kotlinx.coroutines.flow.MutableStateFlow
+
+interface AppContainer {
+    val database: BookLedgerDatabase
+    val userPreferences: UserPreferencesRepository
+    val logicalDateProvider: LogicalDateProvider
+    val coverImageManager: CoverImageManager
+    val coverResolver: CoverResolver
+    val bookLookupDataSource: BookLookupDataSource
+    val geminiCoverRecognizer: BookCoverRecognizer
+    val openRouterCoverRecognizer: BookCoverRecognizer
+    val onDeviceCoverOcr: OnDeviceCoverOcr
+    val pendingBookPrefill: MutableStateFlow<BookMetadata?>
+    val bookRepository: BookRepository
+    val statsRepository: StatsRepository
+    val backupManager: BackupManager
+}
+
+class DefaultAppContainer(context: Context) : AppContainer {
+    private val appContext = context.applicationContext
+
+    override val database: BookLedgerDatabase by lazy {
+        BookLedgerDatabase.build(appContext)
+    }
+
+    override val userPreferences: UserPreferencesRepository by lazy {
+        UserPreferencesRepository(appContext)
+    }
+
+    override val logicalDateProvider: LogicalDateProvider by lazy {
+        LogicalDateProvider()
+    }
+
+    override val coverImageManager: CoverImageManager by lazy {
+        CoverImageManager(appContext)
+    }
+
+    private val httpClient by lazy {
+        HttpClientFactory.create()
+    }
+
+    private val visionHttpClient by lazy {
+        HttpClientFactory.createVisionClient()
+    }
+
+    override val coverResolver: CoverResolver by lazy {
+        IsbnCoverResolver(httpClient = httpClient)
+    }
+
+    override val bookLookupDataSource: BookLookupDataSource by lazy {
+        val nationalLibrary = NationalLibraryBookLookupDataSource(
+            httpClient = httpClient,
+            apiKeyProvider = { userPreferences.getApiKeys().nlApiKey }
+        )
+        CoverEnrichingBookLookupDataSource(
+            primary = nationalLibrary,
+            coverResolver = coverResolver
+        )
+    }
+
+    override val geminiCoverRecognizer: BookCoverRecognizer by lazy {
+        GeminiCoverRecognizer(
+            httpClient = visionHttpClient,
+            apiKeyProvider = { userPreferences.getApiKeys().geminiApiKey },
+            modelsProvider = { userPreferences.getGeminiModels() }
+        )
+    }
+
+    override val openRouterCoverRecognizer: BookCoverRecognizer by lazy {
+        OpenRouterCoverRecognizer(
+            httpClient = visionHttpClient,
+            apiKeyProvider = { userPreferences.getApiKeys().openRouterApiKey },
+            modelsProvider = { userPreferences.getOpenRouterModels() }
+        )
+    }
+
+    override val onDeviceCoverOcr: OnDeviceCoverOcr by lazy {
+        MlKitKoreanCoverOcr()
+    }
+
+    override val pendingBookPrefill: MutableStateFlow<BookMetadata?> = MutableStateFlow(null)
+
+    override val bookRepository: BookRepository by lazy {
+        BookRepository(
+            database = database,
+            coverImageManager = coverImageManager
+        )
+    }
+
+    override val statsRepository: StatsRepository by lazy {
+        StatsRepository(database = database)
+    }
+
+    override val backupManager: BackupManager by lazy {
+        BackupManager(
+            database = database,
+            appVersion = BuildConfig.VERSION_NAME,
+            coverImageManager = coverImageManager
+        )
+    }
+}

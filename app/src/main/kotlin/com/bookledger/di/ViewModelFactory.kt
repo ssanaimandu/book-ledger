@@ -1,0 +1,67 @@
+package com.bookledger.di
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.bookledger.ui.detail.BookDetailViewModel
+import com.bookledger.ui.editor.BookEditorViewModel
+import com.bookledger.ui.home.HomeViewModel
+import com.bookledger.ui.scanner.ScannerViewModel
+import com.bookledger.ui.settings.SettingsViewModel
+import com.bookledger.ui.stats.StatsViewModel
+
+class BookLedgerViewModelFactory(
+    private val container: AppContainer,
+    private val bookId: Long? = null,
+    private val prefillIsbn: String? = null
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
+        modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(
+            bookRepository = container.bookRepository,
+            userPreferences = container.userPreferences,
+            logicalDateProvider = container.logicalDateProvider
+        ) as T
+
+        modelClass.isAssignableFrom(ScannerViewModel::class.java) -> ScannerViewModel(
+            bookRepository = container.bookRepository,
+            bookLookupDataSource = container.bookLookupDataSource,
+            geminiRecognizer = container.geminiCoverRecognizer,
+            openRouterRecognizer = container.openRouterCoverRecognizer,
+            onDeviceCoverOcr = container.onDeviceCoverOcr,
+            engineOrderProvider = { container.userPreferences.getRecognitionEngineOrder() },
+            pendingBookPrefill = container.pendingBookPrefill
+        ) as T
+
+        modelClass.isAssignableFrom(BookEditorViewModel::class.java) -> BookEditorViewModel(
+            bookRepository = container.bookRepository,
+            bookLookupDataSource = container.bookLookupDataSource,
+            coverResolver = container.coverResolver,
+            userPreferences = container.userPreferences,
+            logicalDateProvider = container.logicalDateProvider,
+            editingBookId = bookId,
+            prefillIsbn = prefillIsbn,
+            pendingBookPrefill = container.pendingBookPrefill
+        ) as T
+
+        modelClass.isAssignableFrom(BookDetailViewModel::class.java) -> BookDetailViewModel(
+            bookId = requireNotNull(bookId) { "bookId is required for BookDetailViewModel" },
+            bookRepository = container.bookRepository,
+            userPreferences = container.userPreferences,
+            logicalDateProvider = container.logicalDateProvider
+        ) as T
+
+        modelClass.isAssignableFrom(StatsViewModel::class.java) -> StatsViewModel(
+            statsRepository = container.statsRepository,
+            userPreferences = container.userPreferences,
+            logicalDateProvider = container.logicalDateProvider
+        ) as T
+
+        modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(
+            userPreferences = container.userPreferences,
+            backupManager = container.backupManager,
+            bookLookupDataSource = container.bookLookupDataSource
+        ) as T
+
+        else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+    }
+}

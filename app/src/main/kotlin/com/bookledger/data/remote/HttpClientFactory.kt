@@ -1,0 +1,31 @@
+package com.bookledger.data.remote
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.HttpTimeout
+
+object HttpClientFactory {
+    fun create(engine: HttpClientEngine = OkHttp.create()): HttpClient = HttpClient(engine) {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 5_000
+            socketTimeoutMillis = 8_000
+            requestTimeoutMillis = 10_000
+        }
+        install(HttpRequestRetry) {
+            maxRetries = 1
+            retryOnServerErrors(maxRetries = 1)
+            retryOnException(maxRetries = 1, retryOnTimeout = true)
+            constantDelay(millis = 500)
+        }
+    }
+
+    fun createVisionClient(engine: HttpClientEngine = OkHttp.create()): HttpClient = HttpClient(engine) {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 8_000
+            socketTimeoutMillis = 20_000
+            requestTimeoutMillis = 25_000
+        }
+    }
+}

@@ -1,0 +1,113 @@
+package com.bookledger.domain.model
+
+enum class SessionStatus {
+    WISH,
+    READING,
+    DONE,
+    DROPPED
+}
+
+enum class EntryMode {
+    CHECKPOINT,
+    DELTA
+}
+
+enum class BookSource {
+    NATIONAL_LIBRARY,
+    MANUAL,
+    GOOGLE_BOOKS
+}
+
+data class Book(
+    val id: Long = 0L,
+    val uuid: String,
+    val isbn13: String?,
+    val title: String,
+    val subtitle: String? = null,
+    val author: String,
+    val publisher: String? = null,
+    val pubYear: Int? = null,
+    val rawCategory: String? = null,
+    val categoryL1: String = "미분류",
+    val categoryL2: String? = null,
+    val totalPages: Int = 0,
+    val coverUrl: String? = null,
+    val coverLocalPath: String? = null,
+    val source: BookSource = BookSource.MANUAL,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+data class BookLink(
+    val id: Long = 0L,
+    val uuid: String,
+    val bookId: Long,
+    val label: String,
+    val url: String,
+    val isPrimary: Boolean = false,
+    val createdAt: Long = 0L
+)
+
+data class ReadingSession(
+    val id: Long = 0L,
+    val uuid: String,
+    val bookId: Long,
+    val activeBookId: Long?,
+    val sessionNumber: Int,
+    val status: SessionStatus,
+    val currentPage: Int = 0,
+    val startedDate: String? = null,
+    val finishedDate: String? = null,
+    val memo: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+data class ReadingLog(
+    val id: Long = 0L,
+    val uuid: String,
+    val sessionId: Long,
+    val readDate: String,
+    val entryMode: EntryMode,
+    val startPage: Int? = null,
+    val endPage: Int? = null,
+    val deltaPages: Int,
+    val createdAt: Long = 0L
+)
+
+data class BookMetadata(
+    val isbn13: String?,
+    val title: String,
+    val subtitle: String? = null,
+    val author: String,
+    val publisher: String? = null,
+    val pubYear: Int? = null,
+    val rawCategory: String? = null,
+    val categoryL1: String = "미분류",
+    val categoryL2: String? = null,
+    val totalPages: Int = 0,
+    val coverUrl: String? = null,
+    val primaryLinkUrl: String? = null,
+    val primaryLinkLabel: String? = null,
+    val source: BookSource = BookSource.NATIONAL_LIBRARY
+)
+
+data class LibraryBookItem(
+    val book: Book,
+    val latestSession: ReadingSession,
+    val lastReadDate: String?,
+    val totalDeltaPages: Int,
+    val sessionCount: Int
+)
+
+enum class LibrarySortOption {
+    RECENT_LOG,
+    RECENT_REGISTERED,
+    TITLE,
+    PROGRESS
+}
+
+enum class CategoryShareMode {
+    BY_PAGES,
+    BY_BOOKS
+}

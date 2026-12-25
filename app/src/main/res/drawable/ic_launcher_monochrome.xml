@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome open book silhouette with bookmark notch for Material You themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M29,36 C27.3,36 26,37.3 26,39 L26,69 C26,70.7 27.3,72 29,72 L47.5,72 C50.8,72 52.8,73.2 54,74.8 C55.2,73.2 57.2,72 60.5,72 L79,72 C80.7,72 82,70.7 82,69 L82,39 C82,37.3 80.7,36 79,36 L72.5,36 L72.5,49 L68,45.2 L63.5,49 L63.5,36 L60.5,36 C57.2,36 55.2,37.4 54,39.6 C52.8,37.4 50.8,36 47.5,36 Z M52.2,44 L55.8,44 L55.8,67.5 L52.2,67.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.3,73 L55.7,73 L55.7,80.5 L54,78.6 L52.3,80.5 Z" />
+</vector>
