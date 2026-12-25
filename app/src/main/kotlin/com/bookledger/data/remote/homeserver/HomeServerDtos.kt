@@ -1,0 +1,99 @@
+package com.bookledger.data.remote.homeserver
+
+import com.bookledger.domain.lookup.ExtractedBookQuery
+import com.bookledger.domain.model.BookMetadata
+import com.bookledger.domain.model.BookSource
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class HomeServerHealthDto(
+    val status: String = "",
+    val version: String = "",
+    val litellm: String = "",
+    @SerialName("nl_api_configured")
+    val nlApiConfigured: Boolean = false,
+    val timestamp: String = ""
+)
+
+@Serializable
+data class HomeServerBookDto(
+    val isbn13: String? = null,
+    val title: String = "",
+    val author: String = "",
+    val publisher: String? = null,
+    val pubYear: Int? = null,
+    val rawCategory: String? = null,
+    val categoryL1: String = "미분류",
+    val categoryL2: String? = null,
+    val totalPages: Int = 0,
+    val coverUrl: String? = null,
+    val sources: List<String> = emptyList(),
+    val cacheHit: Boolean = false
+) {
+    fun toBookMetadata(): BookMetadata {
+        val primarySource = when {
+            sources.contains("nl") -> BookSource.NATIONAL_LIBRARY
+            sources.contains("google_books") -> BookSource.GOOGLE_BOOKS
+            else -> BookSource.NATIONAL_LIBRARY
+        }
+        return BookMetadata(
+            isbn13 = isbn13?.takeIf { it.isNotBlank() },
+            title = title,
+            author = author,
+            publisher = publisher?.takeIf { it.isNotBlank() },
+            pubYear = pubYear,
+            rawCategory = rawCategory?.takeIf { it.isNotBlank() },
+            categoryL1 = categoryL1.ifBlank { "미분류" },
+            categoryL2 = categoryL2?.takeIf { it.isNotBlank() },
+            totalPages = totalPages.coerceAtLeast(0),
+            coverUrl = coverUrl?.takeIf { it.isNotBlank() },
+            source = primarySource
+        )
+    }
+}
+
+@Serializable
+data class HomeServerSearchResponseDto(
+    val query: String = "",
+    val author: String? = null,
+    val items: List<HomeServerBookDto> = emptyList()
+)
+
+@Serializable
+data class HomeServerExtractedQueryDto(
+    val title: String = "",
+    val author: String? = null,
+    val publisher: String? = null
+) {
+    fun toExtractedBookQuery(): ExtractedBookQuery = ExtractedBookQuery(
+        title = title,
+        author = author?.takeIf { it.isNotBlank() },
+        publisher = publisher?.takeIf { it.isNotBlank() }
+    )
+}
+
+@Serializable
+data class HomeServerRecognizeCoverResponseDto(
+    val extractedQuery: HomeServerExtractedQueryDto,
+    val modelUsed: String = "",
+    val candidates: List<HomeServerBookDto> = emptyList()
+)
+
+@Serializable
+data class HomeServerBackupSnapshotDto(
+    val filename: String = "",
+    val sourceMode: String = "",
+    val schemaVersion: Int = 1,
+    val appVersion: String = "",
+    val bookCount: Int = 0,
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val createdAt: Long = 0L
+)
+
+data class HomeServerCoverResult(
+    val extractedQuery: ExtractedBookQuery,
+    val modelUsed: String,
+    val candidates: List<BookMetadata>
+)

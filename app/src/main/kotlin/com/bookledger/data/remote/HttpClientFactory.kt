@@ -28,4 +28,24 @@ object HttpClientFactory {
             requestTimeoutMillis = 25_000
         }
     }
+
+    /**
+     * Short connect timeout (5s) and NO automatic retry so home-server downtime
+     * trips the circuit breaker and falls back immediately.
+     */
+    fun createHomeServerClient(engine: HttpClientEngine = OkHttp.create()): HttpClient = HttpClient(engine) {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 5_000
+            socketTimeoutMillis = 15_000
+            requestTimeoutMillis = 18_000
+        }
+    }
+
+    fun createHomeServerVisionClient(engine: HttpClientEngine = OkHttp.create()): HttpClient = HttpClient(engine) {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 5_000
+            socketTimeoutMillis = 45_000
+            requestTimeoutMillis = 48_000
+        }
+    }
 }

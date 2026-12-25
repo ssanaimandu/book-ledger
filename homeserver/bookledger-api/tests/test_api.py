@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.config import Settings
+from app.main import create_app
+from app.services.book_lookup import normalize_isbn13, parse_nl_items, parse_page_count
+from app.services.litellm_client import parse_extracted_query
+
+
+def make_jpeg_bytes(size: tuple[int, int] = (32, 32)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color=(20, 90, 160)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+class FakeLookupService:
+    def __init__(self) -> None:
+        self.isbn_calls = 0
+        self.search_calls = 0
+        self._cache: dict[str, dict] = {}
+
+    async def find_by_isbn(self, isbn13: str):
+        if isbn13 in self._cache:
+            return self._cache[isbn13], True
+        self.isbn_calls += 1
+        if isbn13 == "9788966260959":
+            book = {
+                "isbn13": isbn13,
+                "title": "Clean Code(클린 코드)",
+                "author": "로버트 C. 마틴",
+                "publisher": "인사이트",
+                "pubYear": 2013,
+                "rawCategory": "기술과학>컴퓨터",
+                "categoryL1": "기술과학",
+                "categoryL2": "컴퓨터",
+                "totalPages": 584,
+                "coverUrl": "https://contents.kyobobook.co.kr/sih/fit-in/458x0/pdt/9788966260959.jpg",
+                "sources": ["nl", "kyobo"],
+            }
+            self._cache[isbn13] = book
+            return book, False
+        return None, False
+
+    async def search_by_query(self, title: str, author: str | None = None, limit: int = 10):
+        self.search_calls += 1
+        return [
+            {
+                "isbn13": "9788966260959",
+                "title": title,
+                "author": author or "",
+                "publisher": "인사이트",
+                "totalPages": 584,
+                "sources": ["nl"],
+            }
+        ]
+
+
+class FakeLiteLLMClient:
+    async def check_health(self) -> str:
+        return "reachable"
+
+    async def extract_book_query(self, image_bytes: bytes, mime_type: str = "image/jpeg"):
+        return (
+            {"title": "클린 코드", "author": "로버트 C. 마틴", "publisher": "인사이트"},
+            "book-cover-vision",
+        )
+
+
+class BookLedgerApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.settings = Settings(
+            api_token="test-secret-token",
+            nl_api_key="dummy-nl-key",
+            data_dir=Path(self._tmp.name),
+            max_backup_snapshots=2,
+            max_upload_bytes=50_000,
+            rate_limit_per_min=100,
+            vision_rate_limit_per_min=2,
+        )
+        self.lookup = FakeLookupService()
+        self.litellm = FakeLiteLLMClient()
+        self.app = create_app(
+            settings=self.settings,
+            lookup_service=self.lookup,
+            litellm_client=self.litellm,
+        )
+        self.headers = {"Authorization": "Bearer test-secret-token"}
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_helpers(self) -> None:
+        self.assertEqual(normalize_isbn13("978-89-6626-095-9"), "9788966260959")
+        self.assertEqual(normalize_isbn13("8966260959"), "9788966260959")
+        self.assertIsNone(normalize_isbn13("invalid"))
+        self.assertEqual(parse_page_count("584 p. ; 24 cm"), 584)
+        self.assertEqual(parse_page_count("xxiv, 320쪽 : 삽화"), 320)
+
+        parsed = parse_nl_items(
+            {
+                "docs": [
+                    {
+                        "EA_ISBN": "978-89-6626-095-9",
+                        "TITLE": "Clean &amp; Code",
+                        "AUTHOR": "마틴",
+                        "PUBLISHER": "인사이트",
+                        "PAGE": "584 p.",
+                        "SUBJECT": "005.1",
+                        "PUBLISH_PREDATE": "20131224",
+                    }
+                ]
+            }
+        )
+        self.assertEqual(parsed[0]["title"], "Clean & Code")
+        self.assertEqual(parsed[0]["categoryL1"], "총류")
+        self.assertEqual(parsed[0]["pubYear"], 2013)
+
+        extracted = parse_extracted_query('```json\n{"title":"토지","author":"박경리","publisher":null}\n```')
+        self.assertEqual(extracted, {"title": "토지", "author": "박경리", "publisher": None})
+
+    def test_health_and_auth(self) -> None:
+        with TestClient(self.app) as client:
+            r = client.get("/api/health")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["litellm"], "reachable")
+            self.assertTrue(r.json()["nl_api_configured"])
+
+            unauth = client.get("/api/books/isbn/9788966260959")
+            self.assertEqual(unauth.status_code, 401)
+
+            wrong = client.get(
+                "/api/books/isbn/9788966260959",
+                headers={"Authorization": "Bearer wrong-token"},
+            )
+            self.assertEqual(wrong.status_code, 401)
+
+    def test_isbn_lookup_cache_and_404(self) -> None:
+        with TestClient(self.app) as client:
+            r1 = client.get("/api/books/isbn/978-89-6626-095-9", headers=self.headers)
+            self.assertEqual(r1.status_code, 200)
+            self.assertFalse(r1.json()["cacheHit"])
+
+            r2 = client.get("/api/books/isbn/9788966260959", headers=self.headers)
+            self.assertEqual(r2.status_code, 200)
+            self.assertTrue(r2.json()["cacheHit"])
+            self.assertEqual(self.lookup.isbn_calls, 1)
+
+            r404 = client.get("/api/books/isbn/9780000000000", headers=self.headers)
+            self.assertEqual(r404.status_code, 404)
+
+    def test_recognize_cover_one_stop_and_guards(self) -> None:
+        jpg = make_jpeg_bytes()
+        with TestClient(self.app) as client:
+            r1 = client.post(
+                "/api/books/recognize-cover",
+                headers=self.headers,
+                files={"image": ("cover.jpg", jpg, "image/jpeg")},
+            )
+            self.assertEqual(r1.status_code, 200)
+            body = r1.json()
+            self.assertEqual(body["extractedQuery"]["title"], "클린 코드")
+            self.assertEqual(len(body["candidates"]), 1)
+
+            # Invalid image -> 400
+            bad = client.post(
+                "/api/books/recognize-cover",
+                headers=self.headers,
+                files={"image": ("bad.jpg", b"not-an-image", "image/jpeg")},
+            )
+            self.assertEqual(bad.status_code, 400)
+
+            # Vision rate limit (limit=2) -> 3rd request returns 429
+            limited = client.post(
+                "/api/books/recognize-cover",
+                headers=self.headers,
+                files={"image": ("cover.jpg", jpg, "image/jpeg")},
+            )
+            self.assertEqual(limited.status_code, 429)
+
+    def test_recognize_cover_413_too_large(self) -> None:
+        oversized = b"x" * (self.settings.max_upload_bytes + 10)
+        with TestClient(self.app) as client:
+            r = client.post(
+                "/api/books/recognize-cover",
+                headers=self.headers,
+                files={"image": ("big.jpg", oversized, "image/jpeg")},
+            )
+            self.assertEqual(r.status_code, 413)
+
+    def test_backup_snapshots_and_empty_auto_guard(self) -> None:
+        valid_backup = {
+            "formatVersion": 1,
+            "dbSchemaVersion": 1,
+            "appVersion": "1.0.0",
+            "counts": {"books": 2},
+            "data": {"books": [{"id": 1}, {"id": 2}]},
+        }
+        empty_backup = {
+            "formatVersion": 1,
+            "dbSchemaVersion": 1,
+            "appVersion": "1.0.0",
+            "counts": {"books": 0},
+            "data": {"books": []},
+        }
+        with TestClient(self.app) as client:
+            r1 = client.post(
+                "/api/backups?mode=manual",
+                headers=self.headers,
+                content=json.dumps(valid_backup),
+            )
+            self.assertEqual(r1.status_code, 201)
+
+            # Auto backup with 0 books over existing valid snapshot -> 409
+            r_guard = client.post(
+                "/api/backups?mode=auto",
+                headers=self.headers,
+                content=json.dumps(empty_backup),
+            )
+            self.assertEqual(r_guard.status_code, 409)
+
+            # Upload 2 more manual snapshots -> pruned to max_backup_snapshots=2
+            r2 = client.post(
+                "/api/backups?mode=manual",
+                headers=self.headers,
+                content=json.dumps(valid_backup),
+            )
+            r3 = client.post(
+                "/api/backups?mode=manual",
+                headers=self.headers,
+                content=json.dumps(valid_backup),
+            )
+            self.assertEqual(r2.status_code, 201)
+            self.assertEqual(r3.status_code, 201)
+
+            listed = client.get("/api/backups", headers=self.headers).json()["snapshots"]
+            self.assertEqual(len(listed), 2)
+
+            latest = client.get("/api/backups/latest", headers=self.headers)
+            self.assertEqual(latest.status_code, 200)
+            self.assertEqual(latest.json()["counts"]["books"], 2)
+
+            bad_name = client.get("/api/backups/..%2Fsecret.json", headers=self.headers)
+            self.assertIn(bad_name.status_code, (400, 404))
+
+    def test_cover_upload_and_fetch(self) -> None:
+        jpg = make_jpeg_bytes()
+        with TestClient(self.app) as client:
+            put = client.put(
+                "/api/covers/isbn-9788966260959",
+                headers=self.headers,
+                content=jpg,
+            )
+            self.assertEqual(put.status_code, 200)
+
+            got = client.get("/api/covers/isbn-9788966260959", headers=self.headers)
+            self.assertEqual(got.status_code, 200)
+            self.assertEqual(got.headers["content-type"], "image/jpeg")
+            self.assertEqual(got.content, jpg)
+
+            invalid = client.put("/api/covers/a", headers=self.headers, content=jpg)
+            self.assertEqual(invalid.status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

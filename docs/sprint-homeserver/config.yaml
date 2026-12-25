@@ -1,0 +1,56 @@
+model_list:
+  # 1순위: Gemini 최신 Flash
+  - model_name: gemini-flash
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+  # 2순위: Gemini Flash-Lite
+  - model_name: gemini-flash-lite
+    litellm_params:
+      model: gemini/gemini-2.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+
+  # 3순위: Gemma 오픈 모델 (배포 시점 기준 Vision 지원 모델 ID로 갱신)
+  - model_name: gemma-vision
+    litellm_params:
+      model: gemini/gemma-3-27b-it
+      api_key: os.environ/GEMINI_API_KEY
+
+  # 4순위: OpenRouter 무료 Vision 모델
+  - model_name: openrouter-free-vision
+    litellm_params:
+      model: openrouter/qwen/qwen2.5-vl-32b-instruct:free
+      api_key: os.environ/OPENROUTER_API_KEY
+      extra_headers:
+        HTTP-Referer: "https://bookledger.local"
+        X-Title: "BookLedger-HomeServer"
+
+  # BookLedger 앱/서버가 호출하는 단일 논리 별칭 (자동 폴백 적용)
+  - model_name: book-cover-vision
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+  # 향후 확장: 월간/연간 독서 리포트 및 도서 추천용 텍스트 별칭
+  - model_name: book-report-text
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+router_settings:
+  num_retries: 1
+  timeout: 30
+  cooldown_time: 60
+
+litellm_settings:
+  # Gemma 등 response_format 미지원 모델의 HTTP 400 방지
+  drop_params: true
+  set_verbose: false
+  request_timeout: 45
+  fallbacks:
+    - book-cover-vision: ["gemini-flash-lite", "gemma-vision", "openrouter-free-vision"]
+    - book-report-text: ["gemini-flash-lite", "gemma-vision"]

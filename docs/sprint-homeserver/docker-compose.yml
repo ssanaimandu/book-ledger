@@ -1,0 +1,80 @@
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    container_name: bookledger-tailscale
+    hostname: ${TS_HOSTNAME:-bookledger}
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+      # Rocky Linux 10 등 legacy iptables 미지원 환경 대응 (tailscale serve 프록시에 적합)
+      - TS_USERSPACE=true
+      - TS_SERVE_CONFIG=/config/serve.json
+      # 태그가 붙은 Auth Key를 사용하면 자동으로 태그가 적용되므로 기본 비활성화
+      # (무태그 키 사용 시 Admin Console Machines에서 Disable key expiry 설정)
+      # - TS_EXTRA_ARGS=--advertise-tags=tag:bookledger
+    volumes:
+      - ./ts-state:/var/lib/tailscale:Z
+      - ./tailscale:/config:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "tailscale status --json | grep -Eq '\"BackendState\":[[:space:]]*\"Running\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
+  litellm:
+    # 운영 안정화를 위해 검증된 버전 태그로 고정 권장 (예: main-v1.xx.x-stable)
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: bookledger-litellm
+    network_mode: "service:tailscale"
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    # 최소 권한 환경변수 주입 (TS_AUTHKEY 노출 방지)
+    environment:
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro,Z
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "127.0.0.1"]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)\""]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  bookledger-api:
+    build:
+      context: ./bookledger-api
+    container_name: bookledger-api
+    network_mode: "service:tailscale"
+    depends_on:
+      tailscale:
+        condition: service_healthy
+    environment:
+      - BOOKLEDGER_API_TOKEN=${BOOKLEDGER_API_TOKEN}
+      - LITELLM_BASE_URL=http://127.0.0.1:4000/v1
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
+      - LITELLM_VISION_MODEL=book-cover-vision
+      - NL_API_KEY=${NL_API_KEY:-}
+      - GOOGLE_BOOKS_API_KEY=${GOOGLE_BOOKS_API_KEY:-}
+      - DATA_DIR=/app/data
+      - MAX_BACKUP_SNAPSHOTS=30
+      - MAX_UPLOAD_BYTES=5242880
+      - RATE_LIMIT_PER_MIN=60
+      - VISION_RATE_LIMIT_PER_MIN=15
+    volumes:
+      - ./data:/app/data:Z
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)\""]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped

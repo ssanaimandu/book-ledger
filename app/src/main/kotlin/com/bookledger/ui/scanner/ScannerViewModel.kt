@@ -2,6 +2,7 @@ package com.bookledger.ui.scanner
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bookledger.data.remote.homeserver.HomeServerCoverResult
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.DuplicateBookInfo
 import com.bookledger.domain.lookup.BookCoverRecognizer
@@ -55,7 +56,8 @@ class ScannerViewModel(
         RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER
     },
     private val pendingBookPrefill: MutableStateFlow<BookMetadata?>,
-    private val queryRefiner: QueryRefiner = DefaultHeuristicQueryRefiner()
+    private val queryRefiner: QueryRefiner = DefaultHeuristicQueryRefiner(),
+    private val homeServerCoverPipeline: (suspend (ByteArray) -> Result<HomeServerCoverResult>?)? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScannerUiState())
@@ -147,9 +149,36 @@ class ScannerViewModel(
         }
 
         viewModelScope.launch {
-            val order = engineOrderProvider().ifEmpty { RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER }
             var lastErrorMessage: String? = null
             var lastOcrBlocks: List<String>? = null
+
+            // Stage 1 (optional): HomeServer one-stop cover recognition + search
+            if (homeServerCoverPipeline != null) {
+                _uiState.update { it.copy(scanState = ScanState.RecognizingCover("홈서버")) }
+                val hsResult = homeServerCoverPipeline.invoke(jpegBytes)
+                if (hsResult != null) {
+                    if (hsResult.isSuccess) {
+                        val cover = hsResult.getOrThrow()
+                        if (cover.candidates.isNotEmpty()) {
+                            _uiState.update {
+                                it.copy(
+                                    scanState = ScanState.Candidates(
+                                        queryText = cover.extractedQuery.title,
+                                        items = cover.candidates
+                                    )
+                                )
+                            }
+                            return@launch
+                        }
+                        searchCandidates(cover.extractedQuery.title, cover.extractedQuery.author)
+                        return@launch
+                    } else {
+                        lastErrorMessage = hsResult.exceptionOrNull()?.message ?: "홈서버 인식 실패"
+                    }
+                }
+            }
+
+            val order = engineOrderProvider().ifEmpty { RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER }
 
             for ((index, engine) in order.withIndex()) {
                 val isLast = index == order.lastIndex

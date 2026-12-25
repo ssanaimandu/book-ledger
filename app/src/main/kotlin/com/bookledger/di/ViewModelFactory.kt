@@ -29,7 +29,22 @@ class BookLedgerViewModelFactory(
             openRouterRecognizer = container.openRouterCoverRecognizer,
             onDeviceCoverOcr = container.onDeviceCoverOcr,
             engineOrderProvider = { container.userPreferences.getRecognitionEngineOrder() },
-            pendingBookPrefill = container.pendingBookPrefill
+            pendingBookPrefill = container.pendingBookPrefill,
+            homeServerCoverPipeline = { jpegBytes ->
+                val cfg = container.userPreferences.getHomeServerConfig()
+                if (!cfg.isConfigured || !container.homeServerCircuitBreaker.allowRequest()) {
+                    null
+                } else {
+                    val result = container.homeServerClient.recognizeCoverOneStop(jpegBytes)
+                    if (result.isSuccess) {
+                        container.homeServerCircuitBreaker.recordSuccess()
+                        result
+                    } else {
+                        container.homeServerCircuitBreaker.recordThrowable(result.exceptionOrNull()!!)
+                        result
+                    }
+                }
+            }
         ) as T
 
         modelClass.isAssignableFrom(BookEditorViewModel::class.java) -> BookEditorViewModel(
@@ -59,7 +74,10 @@ class BookLedgerViewModelFactory(
         modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(
             userPreferences = container.userPreferences,
             backupManager = container.backupManager,
-            bookLookupDataSource = container.bookLookupDataSource
+            bookLookupDataSource = container.bookLookupDataSource,
+            homeServerClient = container.homeServerClient,
+            homeServerCircuitBreaker = container.homeServerCircuitBreaker,
+            homeServerBackupSyncManager = container.homeServerBackupSyncManager
         ) as T
 
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

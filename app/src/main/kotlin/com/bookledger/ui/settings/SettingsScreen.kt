@@ -36,6 +36,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bookledger.domain.model.ApiKeysConfig
+import com.bookledger.domain.model.HomeServerConfig
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -92,8 +94,22 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
+            HomeServerCard(
+                savedConfig = state.homeServerConfig,
+                isTesting = state.isTestingHomeServer,
+                testMessage = state.homeServerTestMessage,
+                isBackupRunning = state.isHomeServerBackupRunning,
+                onSave = viewModel::saveHomeServerConfig,
+                onTestConnection = viewModel::testHomeServerConnection,
+                onBackupNow = viewModel::backupToHomeServer,
+                onRequestRestore = viewModel::requestHomeServerRestoreDialog
+            )
+        }
+
+        item {
             ApiKeysCard(
                 savedKeys = state.apiKeys,
+                isHomeServerEnabled = state.homeServerConfig.enabled,
                 onSave = viewModel::saveApiKeys
             )
         }
@@ -297,11 +313,168 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (state.showHomeServerRestoreDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissHomeServerRestoreDialog,
+            title = { Text("홈서버 백업 복원 확인") },
+            text = { Text("홈서버의 최신 백업으로 복원하면 현재 기기의 모든 도서와 독서 기록이 덮어씌워집니다. 계속할까요?") },
+            confirmButton = {
+                Button(onClick = viewModel::confirmHomeServerRestore) {
+                    Text("덮어쓰기 복원")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissHomeServerRestoreDialog) {
+                    Text("취소")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HomeServerCard(
+    savedConfig: HomeServerConfig,
+    isTesting: Boolean,
+    testMessage: String?,
+    isBackupRunning: Boolean,
+    onSave: (HomeServerConfig) -> Unit,
+    onTestConnection: (HomeServerConfig) -> Unit,
+    onBackupNow: () -> Unit,
+    onRequestRestore: () -> Unit
+) {
+    var enabled by remember(savedConfig.enabled) { mutableStateOf(savedConfig.enabled) }
+    var baseUrl by remember(savedConfig.baseUrl) { mutableStateOf(savedConfig.baseUrl) }
+    var apiToken by remember(savedConfig.apiToken) { mutableStateOf(savedConfig.apiToken) }
+    var fallbackDirect by remember(savedConfig.fallbackToDirectKeys) {
+        mutableStateOf(savedConfig.fallbackToDirectKeys)
+    }
+    var showToken by remember { mutableStateOf(false) }
+
+    val draftConfig = HomeServerConfig(
+        enabled = enabled,
+        baseUrl = baseUrl,
+        apiToken = apiToken,
+        fallbackToDirectKeys = fallbackDirect
+    )
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("홈서버 연동", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Switch(checked = enabled, onCheckedChange = { enabled = it })
+            }
+            Text(
+                "도서 조회·표지 AI 인식·백업을 홈서버로 처리합니다. 서버 연결 실패 시 즉시 기존 경로 또는 기기 내 OCR로 자동 전환됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                label = { Text("서버 주소 (HTTPS)") },
+                placeholder = { Text("https://bookledger.tail11f7a2.ts.net") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = apiToken,
+                onValueChange = { apiToken = it },
+                label = { Text("API 토큰 (BOOKLEDGER_API_TOKEN)") },
+                placeholder = { Text("미설정") },
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showToken = !showToken }) {
+                        Icon(
+                            imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (showToken) "토큰 숨기기" else "토큰 보기"
+                        )
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "장애 시 앱 직접 API 키로 전환",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(checked = fallbackDirect, onCheckedChange = { fallbackDirect = it })
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSave(draftConfig) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("설정 저장")
+                }
+                OutlinedButton(
+                    onClick = { onTestConnection(draftConfig) },
+                    enabled = !isTesting && draftConfig.hasValidHttpsUrl,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("연결 테스트")
+                }
+            }
+            testMessage?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            HorizontalDivider()
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onBackupNow,
+                    enabled = !isBackupRunning && savedConfig.isConfigured,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("즉시 백업")
+                }
+                OutlinedButton(
+                    onClick = onRequestRestore,
+                    enabled = !isBackupRunning && savedConfig.isConfigured,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("최신 복원")
+                }
+            }
+            if (isBackupRunning) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        }
+    }
 }
 
 @Composable
 private fun ApiKeysCard(
     savedKeys: ApiKeysConfig,
+    isHomeServerEnabled: Boolean,
     onSave: (ApiKeysConfig) -> Unit
 ) {
     var nlKey by remember(savedKeys.nlApiKey) { mutableStateOf(savedKeys.nlApiKey) }
@@ -328,7 +501,11 @@ private fun ApiKeysCard(
                 }
             }
             Text(
-                "여기서 입력한 키는 기기 내부에만 저장되며 재빌드 없이 즉시 적용됩니다.",
+                if (isHomeServerEnabled) {
+                    "홈서버 장애 시 Fallback용 (선택). 기기 내부에만 저장됩니다."
+                } else {
+                    "여기서 입력한 키는 기기 내부에만 저장되며 재빌드 없이 즉시 적용됩니다."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

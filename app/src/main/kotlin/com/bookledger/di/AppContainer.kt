@@ -3,6 +3,7 @@ package com.bookledger.di
 import android.content.Context
 import com.bookledger.BuildConfig
 import com.bookledger.data.backup.BackupManager
+import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.file.CoverImageManager
 import com.bookledger.data.local.prefs.UserPreferencesRepository
@@ -11,6 +12,9 @@ import com.bookledger.data.remote.HttpClientFactory
 import com.bookledger.data.remote.cover.CoverResolver
 import com.bookledger.data.remote.cover.IsbnCoverResolver
 import com.bookledger.data.remote.gemini.GeminiCoverRecognizer
+import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
+import com.bookledger.data.remote.homeserver.HomeServerClient
+import com.bookledger.data.remote.homeserver.HomeServerFirstBookLookupDataSource
 import com.bookledger.data.remote.nl.NationalLibraryBookLookupDataSource
 import com.bookledger.data.remote.openrouter.OpenRouterCoverRecognizer
 import com.bookledger.data.repository.BookRepository
@@ -29,6 +33,8 @@ interface AppContainer {
     val logicalDateProvider: LogicalDateProvider
     val coverImageManager: CoverImageManager
     val coverResolver: CoverResolver
+    val homeServerCircuitBreaker: HomeServerCircuitBreaker
+    val homeServerClient: HomeServerClient
     val bookLookupDataSource: BookLookupDataSource
     val geminiCoverRecognizer: BookCoverRecognizer
     val openRouterCoverRecognizer: BookCoverRecognizer
@@ -37,6 +43,7 @@ interface AppContainer {
     val bookRepository: BookRepository
     val statsRepository: StatsRepository
     val backupManager: BackupManager
+    val homeServerBackupSyncManager: HomeServerBackupSyncManager
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -66,6 +73,26 @@ class DefaultAppContainer(context: Context) : AppContainer {
         HttpClientFactory.createVisionClient()
     }
 
+    private val homeServerHttpClient by lazy {
+        HttpClientFactory.createHomeServerClient()
+    }
+
+    private val homeServerVisionHttpClient by lazy {
+        HttpClientFactory.createHomeServerVisionClient()
+    }
+
+    override val homeServerCircuitBreaker: HomeServerCircuitBreaker by lazy {
+        HomeServerCircuitBreaker()
+    }
+
+    override val homeServerClient: HomeServerClient by lazy {
+        HomeServerClient(
+            httpClient = homeServerHttpClient,
+            visionHttpClient = homeServerVisionHttpClient,
+            configProvider = { userPreferences.getHomeServerConfig() }
+        )
+    }
+
     override val coverResolver: CoverResolver by lazy {
         IsbnCoverResolver(httpClient = httpClient)
     }
@@ -75,9 +102,15 @@ class DefaultAppContainer(context: Context) : AppContainer {
             httpClient = httpClient,
             apiKeyProvider = { userPreferences.getApiKeys().nlApiKey }
         )
-        CoverEnrichingBookLookupDataSource(
+        val directLookup = CoverEnrichingBookLookupDataSource(
             primary = nationalLibrary,
             coverResolver = coverResolver
+        )
+        HomeServerFirstBookLookupDataSource(
+            homeServerClient = homeServerClient,
+            fallback = directLookup,
+            circuitBreaker = homeServerCircuitBreaker,
+            configProvider = { userPreferences.getHomeServerConfig() }
         )
     }
 
@@ -119,6 +152,13 @@ class DefaultAppContainer(context: Context) : AppContainer {
             database = database,
             appVersion = BuildConfig.VERSION_NAME,
             coverImageManager = coverImageManager
+        )
+    }
+
+    override val homeServerBackupSyncManager: HomeServerBackupSyncManager by lazy {
+        HomeServerBackupSyncManager(
+            backupManager = backupManager,
+            homeServerClient = homeServerClient
         )
     }
 }

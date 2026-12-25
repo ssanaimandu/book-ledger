@@ -6,11 +6,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bookledger.BuildConfig
 import com.bookledger.data.backup.BackupManager
+import com.bookledger.data.backup.HomeServerBackupOutcome
+import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.prefs.UserPreferencesRepository
+import com.bookledger.data.remote.homeserver.HomeServerAuthException
+import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
+import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.CoverRecognitionEngine
+import com.bookledger.domain.model.HomeServerConfig
 import com.bookledger.domain.model.RecognitionSettingsHelper
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +29,11 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val dayCutoffHour: Int = 0,
     val apiKeys: ApiKeysConfig = ApiKeysConfig(),
+    val homeServerConfig: HomeServerConfig = HomeServerConfig(),
+    val isTestingHomeServer: Boolean = false,
+    val homeServerTestMessage: String? = null,
+    val isHomeServerBackupRunning: Boolean = false,
+    val showHomeServerRestoreDialog: Boolean = false,
     val engineOrder: List<CoverRecognitionEngine> = RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER,
     val geminiModels: List<String> = RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS,
     val openRouterModels: List<String> = RecognitionSettingsHelper.DEFAULT_OPENROUTER_MODELS,
@@ -41,7 +52,10 @@ sealed interface SettingsUiEffect {
 class SettingsViewModel(
     private val userPreferences: UserPreferencesRepository,
     private val backupManager: BackupManager,
-    private val bookLookupDataSource: BookLookupDataSource
+    private val bookLookupDataSource: BookLookupDataSource,
+    private val homeServerClient: HomeServerClient? = null,
+    private val homeServerCircuitBreaker: HomeServerCircuitBreaker? = null,
+    private val homeServerBackupSyncManager: HomeServerBackupSyncManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -75,6 +89,103 @@ class SettingsViewModel(
             userPreferences.openRouterModels.collect { models ->
                 _uiState.update { it.copy(openRouterModels = models) }
             }
+        }
+        viewModelScope.launch {
+            userPreferences.homeServerConfig.collect { cfg ->
+                _uiState.update { it.copy(homeServerConfig = cfg) }
+            }
+        }
+    }
+
+    fun saveHomeServerConfig(config: HomeServerConfig) {
+        viewModelScope.launch {
+            userPreferences.saveHomeServerConfig(config)
+            homeServerCircuitBreaker?.reset()
+            _effects.send(SettingsUiEffect.ShowSnackbar("홈서버 설정을 저장했습니다."))
+        }
+    }
+
+    fun testHomeServerConnection(draftConfig: HomeServerConfig) {
+        val client = homeServerClient ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingHomeServer = true, homeServerTestMessage = null) }
+            homeServerCircuitBreaker?.reset()
+            client.checkHealth(draftConfig).fold(
+                onSuccess = { health ->
+                    val llmText = if (health.litellm == "reachable") "LiteLLM 정상" else "LiteLLM ${health.litellm}"
+                    val nlText = if (health.nlApiConfigured) "NL API 설정됨" else "NL API 미설정"
+                    _uiState.update {
+                        it.copy(
+                            isTestingHomeServer = false,
+                            homeServerTestMessage = "연결됨 (v${health.version}) · $llmText · $nlText"
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val msg = when (error) {
+                        is HomeServerAuthException -> "토큰 오류 (401): API 토큰을 확인해 주세요."
+                        else -> "연결 불가: ${error.message}"
+                    }
+                    _uiState.update { it.copy(isTestingHomeServer = false, homeServerTestMessage = msg) }
+                }
+            )
+        }
+    }
+
+    fun backupToHomeServer() {
+        val syncManager = homeServerBackupSyncManager ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isHomeServerBackupRunning = true) }
+            syncManager.backupNow(mode = "manual").fold(
+                onSuccess = { outcome ->
+                    val message = when (outcome) {
+                        is HomeServerBackupOutcome.Uploaded ->
+                            "홈서버 백업 완료: 도서 ${outcome.snapshot.bookCount}권 (${outcome.snapshot.filename})"
+                        HomeServerBackupOutcome.SkippedEmpty ->
+                            "도서가 0권이어서 자동 백업을 건너뛰었습니다."
+                    }
+                    _effects.send(SettingsUiEffect.ShowSnackbar(message))
+                },
+                onFailure = { error ->
+                    val message = if (error is HomeServerAuthException) {
+                        "홈서버 토큰 오류 (401): 설정의 API 토큰을 확인하세요."
+                    } else {
+                        "홈서버 백업 실패: ${error.message}"
+                    }
+                    _effects.send(SettingsUiEffect.ShowSnackbar(message))
+                }
+            )
+            _uiState.update { it.copy(isHomeServerBackupRunning = false) }
+        }
+    }
+
+    fun requestHomeServerRestoreDialog() {
+        _uiState.update { it.copy(showHomeServerRestoreDialog = true) }
+    }
+
+    fun dismissHomeServerRestoreDialog() {
+        _uiState.update { it.copy(showHomeServerRestoreDialog = false) }
+    }
+
+    fun confirmHomeServerRestore() {
+        val syncManager = homeServerBackupSyncManager ?: return
+        _uiState.update { it.copy(showHomeServerRestoreDialog = false, isHomeServerBackupRunning = true) }
+        viewModelScope.launch {
+            syncManager.restoreLatest().fold(
+                onSuccess = { counts ->
+                    _effects.send(
+                        SettingsUiEffect.ShowSnackbar(
+                            "홈서버 복원 완료: 도서 ${counts.books}권, 기록 ${counts.readingLogs}건"
+                        )
+                    )
+                },
+                onFailure = { error ->
+                    _effects.send(
+                        SettingsUiEffect.ShowSnackbar("홈서버 복원 실패 (기존 데이터 유지): ${error.message}")
+                    )
+                }
+            )
+            _uiState.update { it.copy(isHomeServerBackupRunning = false) }
         }
     }
 
