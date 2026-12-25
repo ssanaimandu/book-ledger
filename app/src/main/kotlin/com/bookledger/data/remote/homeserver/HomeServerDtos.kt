@@ -13,6 +13,8 @@ data class HomeServerHealthDto(
     val litellm: String = "",
     @SerialName("nl_api_configured")
     val nlApiConfigured: Boolean = false,
+    val authenticated: Boolean? = null,
+    val userId: String? = null,
     val timestamp: String = ""
 )
 

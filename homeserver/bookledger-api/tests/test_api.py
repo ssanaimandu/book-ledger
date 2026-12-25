@@ -300,6 +300,58 @@ class BookLedgerApiTests(unittest.TestCase):
             )
             self.assertEqual(r_big.status_code, 413)
 
+    def test_multi_user_backup_and_health_isolation(self) -> None:
+        settings = Settings(
+            api_token="default-tok",
+            user_tokens={"default": "default-tok", "alice": "alice-tok", "bob": "bob-tok"},
+            data_dir=Path(self._tmp.name) / "multi",
+            max_backup_snapshots=5,
+            max_backup_bytes=60_000,
+        )
+        app = create_app(settings=settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        alice_h = {"Authorization": "Bearer alice-tok"}
+        bob_h = {"Authorization": "Bearer bob-tok"}
+        with TestClient(app) as client:
+            h_none = client.get("/api/health").json()
+            self.assertIsNone(h_none["authenticated"])
+            h_alice = client.get("/api/health", headers=alice_h).json()
+            self.assertTrue(h_alice["authenticated"])
+            self.assertEqual(h_alice["userId"], "alice")
+            h_bad = client.get("/api/health", headers={"Authorization": "Bearer nope"}).json()
+            self.assertFalse(h_bad["authenticated"])
+            self.assertIsNone(h_bad["userId"])
+
+            # Alice uploads her backup
+            alice_blob = b"BLBK\x01alice-secret-data"
+            up_a = client.post(
+                "/api/backups?mode=manual",
+                headers={**alice_h, "Content-Type": "application/octet-stream", "X-BookLedger-Book-Count": "3"},
+                content=alice_blob,
+            )
+            self.assertEqual(up_a.status_code, 201)
+            self.assertEqual(up_a.json()["userId"], "alice")
+
+            # Bob cannot see Alice's backup
+            self.assertEqual(client.get("/api/backups/latest", headers=bob_h).status_code, 404)
+            self.assertEqual(client.get("/api/backups", headers=bob_h).json()["snapshots"], [])
+
+            # Bob's 0-book auto backup succeeds because Bob has NO existing valid backups
+            bob_empty = client.post(
+                "/api/backups?mode=auto",
+                headers={**bob_h, "Content-Type": "application/octet-stream", "X-BookLedger-Book-Count": "0"},
+                content=b"BLBK\x01bob-empty",
+            )
+            self.assertEqual(bob_empty.status_code, 201)
+
+            # Alice still gets her own backup
+            alice_latest = client.get("/api/backups/latest", headers=alice_h)
+            self.assertEqual(alice_latest.status_code, 200)
+            self.assertEqual(alice_latest.content, alice_blob)
+
+            # Separate directories on disk
+            self.assertTrue((settings.backups_dir / "alice").is_dir())
+            self.assertTrue((settings.backups_dir / "bob").is_dir())
+
     def test_cover_upload_and_fetch(self) -> None:
         jpg = make_jpeg_bytes()
         with TestClient(self.app) as client:

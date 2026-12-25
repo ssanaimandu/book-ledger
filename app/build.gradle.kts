@@ -22,8 +22,8 @@ android {
         applicationId = "com.bookledger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.0-rc.2"
+        versionCode = 4
+        versionName = "1.1.0-rc.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

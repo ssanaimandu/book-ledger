@@ -2,13 +2,13 @@ package com.bookledger.domain.model
 
 data class HomeServerConfig(
     val enabled: Boolean = false,
-    val baseUrl: String = "",
+    val baseUrl: String = DEFAULT_BASE_URL,
     val apiToken: String = "",
     val autoBackupEnabled: Boolean = false,
     val fallbackToDirectKeys: Boolean = true
 ) {
     val normalizedBaseUrl: String
-        get() = baseUrl.trim().trimEnd('/')
+        get() = baseUrl.trim().ifBlank { DEFAULT_BASE_URL }.trimEnd('/')
 
     val hasValidHttpsUrl: Boolean
         get() = normalizedBaseUrl.startsWith("https://", ignoreCase = true) &&
@@ -16,4 +16,8 @@ data class HomeServerConfig(
 
     val isConfigured: Boolean
         get() = enabled && hasValidHttpsUrl && apiToken.trim().isNotEmpty()
+
+    companion object {
+        const val DEFAULT_BASE_URL = "https://bookledger.tail11f7a2.ts.net"
+    }
 }

@@ -37,7 +37,12 @@ class HomeServerClient(
         runCatching {
             val cfg = overrideConfig ?: configProvider()
             require(cfg.hasValidHttpsUrl) { "서버 주소는 https:// 로 시작해야 합니다." }
-            val response = httpClient.get("${cfg.normalizedBaseUrl}/api/health")
+            val token = cfg.apiToken.trim()
+            val response = httpClient.get("${cfg.normalizedBaseUrl}/api/health") {
+                if (token.isNotEmpty()) {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
+            }
             ensureSuccess(response)
             json.decodeFromString(HomeServerHealthDto.serializer(), response.bodyAsText())
         }

@@ -1,13 +1,35 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
+
+USER_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
+
+
+def parse_user_tokens(default_token: str, raw_user_tokens: str) -> dict[str, str]:
+    tokens: dict[str, str] = {}
+    cleaned_default = default_token.strip()
+    if cleaned_default:
+        tokens["default"] = cleaned_default
+
+    for entry in raw_user_tokens.split(","):
+        item = entry.strip()
+        if not item or ":" not in item:
+            continue
+        user_id, tok = item.split(":", 1)
+        uid = user_id.strip()
+        secret = tok.strip()
+        if USER_ID_RE.match(uid) and secret:
+            tokens[uid] = secret
+    return tokens
 
 
 @dataclass(frozen=True)
 class Settings:
     api_token: str
+    user_tokens: dict[str, str] = field(default_factory=dict)
     litellm_base_url: str = "http://127.0.0.1:4000/v1"
     litellm_master_key: str = ""
     litellm_vision_model: str = "book-cover-vision"
@@ -20,6 +42,12 @@ class Settings:
     rate_limit_per_min: int = 60
     vision_rate_limit_per_min: int = 15
     app_version: str = "1.0.0"
+
+    def resolved_user_tokens(self) -> dict[str, str]:
+        if self.user_tokens:
+            return self.user_tokens
+        cleaned = self.api_token.strip()
+        return {"default": cleaned} if cleaned else {}
 
     @property
     def db_path(self) -> Path:
@@ -35,8 +63,11 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        api_token = os.getenv("BOOKLEDGER_API_TOKEN", "").strip()
+        raw_user_tokens = os.getenv("BOOKLEDGER_USER_TOKENS", "").strip()
         return cls(
-            api_token=os.getenv("BOOKLEDGER_API_TOKEN", "").strip(),
+            api_token=api_token,
+            user_tokens=parse_user_tokens(api_token, raw_user_tokens),
             litellm_base_url=os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1").rstrip("/"),
             litellm_master_key=os.getenv("LITELLM_MASTER_KEY", "").strip(),
             litellm_vision_model=os.getenv("LITELLM_VISION_MODEL", "book-cover-vision").strip() or "book-cover-vision",

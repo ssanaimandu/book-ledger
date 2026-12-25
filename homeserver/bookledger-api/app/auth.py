@@ -8,8 +8,16 @@ from collections import deque
 from fastapi import HTTPException, status
 
 
-def verify_bearer_token(authorization: str | None, expected_token: str) -> None:
-    if not expected_token:
+def _match_user(provided: str, user_tokens: dict[str, str]) -> str | None:
+    matched: str | None = None
+    for user_id, expected in user_tokens.items():
+        if expected and hmac.compare_digest(provided, expected):
+            matched = user_id
+    return matched
+
+
+def verify_bearer_token(authorization: str | None, user_tokens: dict[str, str]) -> str:
+    if not user_tokens:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Server API token is not configured.",
@@ -21,12 +29,29 @@ def verify_bearer_token(authorization: str | None, expected_token: str) -> None:
             headers={"WWW-Authenticate": "Bearer"},
         )
     provided = authorization[len("Bearer "):].strip()
-    if not provided or not hmac.compare_digest(provided, expected_token):
+    matched_user = _match_user(provided, user_tokens) if provided else None
+    if matched_user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    return matched_user
+
+
+def resolve_optional_user(
+    authorization: str | None, user_tokens: dict[str, str]
+) -> tuple[bool | None, str | None]:
+    """For /api/health: returns (authenticated, user_id). (None, None) if no header sent."""
+    if not authorization:
+        return None, None
+    if not authorization.startswith("Bearer "):
+        return False, None
+    provided = authorization[len("Bearer "):].strip()
+    if not provided or not user_tokens:
+        return False, None
+    matched = _match_user(provided, user_tokens)
+    return (matched is not None), matched
 
 
 class SlidingWindowRateLimiter:

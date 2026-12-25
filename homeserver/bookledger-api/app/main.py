@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
-from app.auth import SlidingWindowRateLimiter, verify_bearer_token
+from app.auth import SlidingWindowRateLimiter, resolve_optional_user, verify_bearer_token
 from app.config import Settings
 from app.db import Database
 from app.services.book_lookup import BookLookupService, normalize_isbn13
@@ -98,21 +98,28 @@ def create_app(
 
     app = FastAPI(title="BookLedger HomeServer API", version=cfg.app_version, lifespan=lifespan)
 
-    def require_auth(authorization: str | None = Header(default=None)) -> None:
-        verify_bearer_token(authorization, cfg.api_token)
-        rate_limiter.check("general", cfg.rate_limit_per_min)
+    user_tokens = cfg.resolved_user_tokens()
 
-    def require_vision_rate_limit() -> None:
-        rate_limiter.check("vision", cfg.vision_rate_limit_per_min)
+    def require_auth(authorization: str | None = Header(default=None)) -> str:
+        user_id = verify_bearer_token(authorization, user_tokens)
+        rate_limiter.check(f"general:{user_id}", cfg.rate_limit_per_min)
+        return user_id
+
+    def require_vision_rate_limit(user_id: str = Depends(require_auth)) -> str:
+        rate_limiter.check(f"vision:{user_id}", cfg.vision_rate_limit_per_min)
+        return user_id
 
     @app.get("/api/health")
-    async def health() -> dict[str, Any]:
+    async def health(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         litellm_status = await state["litellm"].check_health()
+        authenticated, user_id = resolve_optional_user(authorization, user_tokens)
         return {
             "status": "ok",
             "version": cfg.app_version,
             "litellm": litellm_status,
             "nl_api_configured": bool(cfg.nl_api_key),
+            "authenticated": authenticated,
+            "userId": user_id,
             "timestamp": datetime.now(KST).isoformat(timespec="seconds"),
         }
 
@@ -167,10 +174,11 @@ def create_app(
             "candidates": candidates,
         }
 
-    @app.post("/api/backups", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_auth)])
+    @app.post("/api/backups", status_code=status.HTTP_201_CREATED)
     async def upload_backup(
         request: Request,
         mode: str = Query(default="manual", pattern="^(auto|manual)$"),
+        user_id: str = Depends(require_auth),
         x_bookledger_book_count: str | None = Header(default=None),
         x_bookledger_schema_version: str | None = Header(default=None),
         x_bookledger_app_version: str | None = Header(default=None),
@@ -219,7 +227,7 @@ def create_app(
             app_version = str(envelope.get("app_version") or envelope.get("appVersion") or "unknown")[:40]
             ext = ".json"
 
-        if mode == "auto" and book_count == 0 and await db.count_valid_backups() > 0:
+        if mode == "auto" and book_count == 0 and await db.count_valid_backups(user_id) > 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Refusing empty (0-book) auto backup over existing valid snapshots.",
@@ -228,10 +236,11 @@ def create_app(
         now = datetime.now(KST)
         digest = hashlib.sha256(raw).hexdigest()
         filename = f"bookledger_backup_{now.strftime('%Y%m%d_%H%M%S_%f')}{ext}"
-        dest = cfg.backups_dir / filename
+        dest = db.user_backups_dir(user_id) / filename
         dest.write_bytes(raw)
 
         meta = await db.insert_backup_snapshot(
+            user_id=user_id,
             filename=filename,
             source_mode=mode,
             schema_version=schema_version,
@@ -243,47 +252,52 @@ def create_app(
         )
         return meta
 
-    @app.get("/api/backups", dependencies=[Depends(require_auth)])
-    async def list_backups() -> dict[str, Any]:
-        return {"snapshots": await db.list_backup_snapshots()}
+    @app.get("/api/backups")
+    async def list_backups(user_id: str = Depends(require_auth)) -> dict[str, Any]:
+        return {"userId": user_id, "snapshots": await db.list_backup_snapshots(user_id)}
 
     def _backup_file_response(path: Path, filename: str) -> FileResponse:
         media_type = "application/octet-stream" if filename.endswith(".blbak") else "application/json"
         return FileResponse(path, media_type=media_type, filename=filename)
 
-    @app.get("/api/backups/latest", dependencies=[Depends(require_auth)])
-    async def get_latest_backup() -> FileResponse:
-        meta = await db.get_latest_backup_snapshot()
+    @app.get("/api/backups/latest")
+    async def get_latest_backup(user_id: str = Depends(require_auth)) -> FileResponse:
+        meta = await db.get_latest_backup_snapshot(user_id)
         if meta is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No backup snapshots found.")
-        path = cfg.backups_dir / meta["filename"]
+        path = db.resolve_backup_path(user_id, meta["filename"])
         if not path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup file missing.")
         return _backup_file_response(path, meta["filename"])
 
-    @app.get("/api/backups/{filename}", dependencies=[Depends(require_auth)])
-    async def get_backup_by_name(filename: str) -> FileResponse:
+    @app.get("/api/backups/{filename}")
+    async def get_backup_by_name(filename: str, user_id: str = Depends(require_auth)) -> FileResponse:
         if not BACKUP_FILENAME_RE.match(filename):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid backup filename.")
-        meta = await db.get_backup_snapshot_by_name(filename)
+        meta = await db.get_backup_snapshot_by_name(user_id, filename)
         if meta is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup snapshot not found.")
-        path = cfg.backups_dir / meta["filename"]
+        path = db.resolve_backup_path(user_id, meta["filename"])
         if not path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup file missing.")
         return _backup_file_response(path, meta["filename"])
 
-    @app.put("/api/covers/{cover_key}", dependencies=[Depends(require_auth)])
-    async def put_cover(cover_key: str, request: Request) -> dict[str, Any]:
+    @app.put("/api/covers/{cover_key}")
+    async def put_cover(
+        cover_key: str,
+        request: Request,
+        user_id: str = Depends(require_auth),
+    ) -> dict[str, Any]:
         if not COVER_KEY_RE.match(cover_key):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid coverKey format.")
         raw = await request.body()
         content_type, ext = _validate_image_bytes(raw, cfg.max_upload_bytes)
         filename = f"{cover_key}{ext}"
-        dest: Path = cfg.covers_dir / filename
+        dest: Path = db.user_covers_dir(user_id) / filename
         dest.write_bytes(raw)
         digest = hashlib.sha256(raw).hexdigest()
         return await db.upsert_cover_file(
+            user_id=user_id,
             cover_key=cover_key,
             filename=filename,
             content_type=content_type,
@@ -291,14 +305,14 @@ def create_app(
             sha256=digest,
         )
 
-    @app.get("/api/covers/{cover_key}", dependencies=[Depends(require_auth)])
-    async def get_cover(cover_key: str) -> FileResponse:
+    @app.get("/api/covers/{cover_key}")
+    async def get_cover(cover_key: str, user_id: str = Depends(require_auth)) -> FileResponse:
         if not COVER_KEY_RE.match(cover_key):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid coverKey format.")
-        meta = await db.get_cover_file(cover_key)
+        meta = await db.get_cover_file(user_id, cover_key)
         if meta is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
-        path = cfg.covers_dir / meta["filename"]
+        path = db.resolve_cover_path(user_id, meta["filename"])
         if not path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover file missing.")
         return FileResponse(path, media_type=meta["contentType"], filename=meta["filename"])

@@ -113,12 +113,23 @@ class SettingsViewModel(
             homeServerCircuitBreaker?.reset()
             client.checkHealth(draftConfig).fold(
                 onSuccess = { health ->
+                    if (health.authenticated == false) {
+                        _uiState.update {
+                            it.copy(
+                                isTestingHomeServer = false,
+                                homeServerTestMessage = "토큰 오류 (401): API 토큰을 확인해 주세요."
+                            )
+                        }
+                        return@fold
+                    }
+                    userPreferences.saveHomeServerConfig(draftConfig)
                     val llmText = if (health.litellm == "reachable") "LiteLLM 정상" else "LiteLLM ${health.litellm}"
                     val nlText = if (health.nlApiConfigured) "NL API 설정됨" else "NL API 미설정"
+                    val userText = health.userId ?: "미인증"
                     _uiState.update {
                         it.copy(
                             isTestingHomeServer = false,
-                            homeServerTestMessage = "연결됨 (v${health.version}) · $llmText · $nlText"
+                            homeServerTestMessage = "연결 및 저장됨 (사용자: $userText, v${health.version}) · $llmText · $nlText"
                         )
                     }
                 },
