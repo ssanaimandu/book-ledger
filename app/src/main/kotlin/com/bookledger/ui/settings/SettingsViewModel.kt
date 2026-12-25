@@ -11,6 +11,7 @@ import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.prefs.UserPreferencesRepository
 import com.bookledger.data.remote.homeserver.HomeServerAuthException
+import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.domain.lookup.BookLookupDataSource
@@ -35,6 +36,9 @@ data class SettingsUiState(
     val isHomeServerBackupRunning: Boolean = false,
     val showHomeServerBackupDialog: Boolean = false,
     val showHomeServerRestoreDialog: Boolean = false,
+    val isLoadingSnapshots: Boolean = false,
+    val serverSnapshots: List<HomeServerBackupSnapshotDto> = emptyList(),
+    val selectedSnapshotFilename: String? = null,
     val engineOrder: List<CoverRecognitionEngine> = RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER,
     val geminiModels: List<String> = RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS,
     val openRouterModels: List<String> = RecognitionSettingsHelper.DEFAULT_OPENROUTER_MODELS,
@@ -184,7 +188,35 @@ class SettingsViewModel(
     }
 
     fun requestHomeServerRestoreDialog() {
-        _uiState.update { it.copy(showHomeServerRestoreDialog = true) }
+        _uiState.update {
+            it.copy(
+                showHomeServerRestoreDialog = true,
+                isLoadingSnapshots = true,
+                serverSnapshots = emptyList(),
+                selectedSnapshotFilename = null
+            )
+        }
+        val syncManager = homeServerBackupSyncManager ?: return
+        viewModelScope.launch {
+            syncManager.listServerSnapshots().fold(
+                onSuccess = { list ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingSnapshots = false,
+                            serverSnapshots = list,
+                            selectedSnapshotFilename = list.firstOrNull()?.filename
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingSnapshots = false) }
+                }
+            )
+        }
+    }
+
+    fun selectServerSnapshot(filename: String) {
+        _uiState.update { it.copy(selectedSnapshotFilename = filename) }
     }
 
     fun dismissHomeServerRestoreDialog() {
@@ -193,9 +225,10 @@ class SettingsViewModel(
 
     fun confirmHomeServerRestore(passphrase: String) {
         val syncManager = homeServerBackupSyncManager ?: return
+        val chosenFilename = _uiState.value.selectedSnapshotFilename
         _uiState.update { it.copy(showHomeServerRestoreDialog = false, isHomeServerBackupRunning = true) }
         viewModelScope.launch {
-            syncManager.restoreLatestEncrypted(passphrase).fold(
+            syncManager.restoreSnapshotEncrypted(filename = chosenFilename, passphrase = passphrase).fold(
                 onSuccess = { summary ->
                     val extra = buildList {
                         if (summary.restoredCovers > 0) add("표지 ${summary.restoredCovers}장")

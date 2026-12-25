@@ -102,9 +102,21 @@ class HomeServerBackupSyncManager(
         return backupManager.restoreFromJson(rawJson)
     }
 
-    suspend fun restoreLatestEncrypted(passphrase: String): Result<FullRestoreSummary> {
-        val bytes = homeServerClient.downloadLatestBackupBytes()
-            .getOrElse { return Result.failure(it) }
+    suspend fun listServerSnapshots(): Result<List<HomeServerBackupSnapshotDto>> =
+        homeServerClient.listBackups()
+
+    suspend fun restoreLatestEncrypted(passphrase: String): Result<FullRestoreSummary> =
+        restoreSnapshotEncrypted(filename = null, passphrase = passphrase)
+
+    suspend fun restoreSnapshotEncrypted(
+        filename: String?,
+        passphrase: String
+    ): Result<FullRestoreSummary> {
+        val bytes = if (filename.isNullOrBlank()) {
+            homeServerClient.downloadLatestBackupBytes()
+        } else {
+            homeServerClient.downloadBackupBytesByFilename(filename)
+        }.getOrElse { return Result.failure(it) }
 
         if (!EncryptedBackupArchive.isEncryptedBackup(bytes)) {
             // Backward-compatible fallback for legacy plain JSON snapshots

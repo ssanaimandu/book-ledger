@@ -18,14 +18,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -219,6 +223,83 @@ fun StatsScreen(
                                 shares = snapshot.categoryShares,
                                 unit = if (state.categoryMode == CategoryShareMode.BY_PAGES) "p" else "권"
                             )
+                        }
+                    }
+                }
+            }
+
+            if (state.period is StatsPeriod.Monthly) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "AI 월간 독서 결산",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (state.monthlyReport != null) {
+                                    TextButton(
+                                        onClick = { viewModel.generateMonthlyReport(forceRefresh = true) },
+                                        enabled = !state.isGeneratingReport
+                                    ) { Text("새로 생성") }
+                                }
+                            }
+                            Text(
+                                text = "버튼을 눌렀을 때만 홈서버로 요약 데이터를 보내 결산을 생성합니다. 동일한 통계는 서버 캐시로 재사용해 LLM 호출을 최소화합니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val report = state.monthlyReport
+                            if (report == null) {
+                                Button(
+                                    onClick = { viewModel.generateMonthlyReport(forceRefresh = false) },
+                                    enabled = !state.isGeneratingReport
+                                ) {
+                                    if (state.isGeneratingReport) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("결산 생성 중...")
+                                    } else {
+                                        Text("AI 결산 생성")
+                                    }
+                                }
+                            } else {
+                                Text(report.summary, style = MaterialTheme.typography.bodyMedium)
+                                if (report.highlights.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        report.highlights.forEach { hl ->
+                                            Text("• $hl", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                                if (report.recommendations.isNotEmpty()) {
+                                    Text("다음 책 추천", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        report.recommendations.forEach { rec ->
+                                            Text(
+                                                text = "📖 ${rec.title} (${rec.author}) — ${rec.reason}",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "${if (report.cached) "캐시됨" else "새로 생성됨"} · ${report.modelUsed}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            state.reportError?.let { err ->
+                                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }

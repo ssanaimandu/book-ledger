@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,13 +26,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,7 +69,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.SessionStatus
+import java.time.Instant
+import java.time.ZoneOffset
 import com.bookledger.ui.components.BookCoverImage
 import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.TempCaptureFile
@@ -362,6 +372,94 @@ fun BookEditorScreen(
                             Text(status.displayLabel())
                         }
                     }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            var customTagInput by remember { mutableStateOf("") }
+            var showDueDatePicker by remember { mutableStateOf(false) }
+
+            Text("태그 / 책장", style = MaterialTheme.typography.titleSmall)
+            val displayTags = (BookTagHelper.PRESET_TAGS + state.tags).distinct()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                displayTags.forEach { tag ->
+                    FilterChip(
+                        selected = tag in state.tags,
+                        onClick = { viewModel.toggleTag(tag) },
+                        label = { Text("#$tag") }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = customTagInput,
+                    onValueChange = { customTagInput = it },
+                    label = { Text("커스텀 태그 추가") },
+                    placeholder = { Text("예: 북클럽") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        viewModel.addTag(customTagInput)
+                        customTagInput = ""
+                    },
+                    enabled = customTagInput.isNotBlank()
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "태그 추가")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showDueDatePicker = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.dueDate.isNotBlank()) "반납 예정일: ${state.dueDate}" else "도서관 반납 예정일 설정 (선택)")
+                }
+                if (state.dueDate.isNotBlank()) {
+                    IconButton(onClick = { viewModel.setDueDate(null) }) {
+                        Icon(Icons.Outlined.Clear, contentDescription = "반납 예정일 삭제")
+                    }
+                }
+            }
+
+            if (showDueDatePicker) {
+                val pickerState = rememberDatePickerState()
+                DatePickerDialog(
+                    onDismissRequest = { showDueDatePicker = false },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pickerState.selectedDateMillis?.let { millis ->
+                                val dateStr = Instant.ofEpochMilli(millis)
+                                    .atZone(ZoneOffset.UTC)
+                                    .toLocalDate()
+                                    .toString()
+                                viewModel.setDueDate(dateStr)
+                            }
+                            showDueDatePicker = false
+                        }) { Text("선택") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDueDatePicker = false }) { Text("취소") }
+                    }
+                ) {
+                    DatePicker(state = pickerState)
                 }
             }
 

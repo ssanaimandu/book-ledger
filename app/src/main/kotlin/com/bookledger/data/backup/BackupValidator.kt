@@ -80,6 +80,13 @@ object BackupValidator {
             )
         }
 
+        val notes = envelope.data.bookNotes
+        ensureUnique("book_notes.id", notes.map { it.id })
+        ensureUnique("book_notes.uuid", notes.map { it.uuid })
+        notes.forEach { note ->
+            require(note.bookId in bookIds) { "참조하는 도서가 없습니다 (book_id=${note.bookId})." }
+        }
+
         envelope.copy(
             data = envelope.data.copy(
                 books = normalizedBooks,

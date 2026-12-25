@@ -9,6 +9,7 @@ import com.bookledger.domain.logic.LogicalDateProvider
 import com.bookledger.domain.logic.UrlValidator
 import com.bookledger.domain.model.Book
 import com.bookledger.domain.model.BookLink
+import com.bookledger.domain.model.BookNote
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.ReadingSession
@@ -29,6 +30,7 @@ import java.time.LocalDate
 data class BookDetailUiState(
     val book: Book? = null,
     val links: List<BookLink> = emptyList(),
+    val notes: List<BookNote> = emptyList(),
     val sessions: List<ReadingSession> = emptyList(),
     val selectedSession: ReadingSession? = null,
     val logs: List<ReadingLog> = emptyList(),
@@ -75,6 +77,7 @@ class BookDetailViewModel(
     val uiState: StateFlow<BookDetailUiState> = combine(
         bookRepository.observeBook(bookId),
         bookRepository.observeBookLinks(bookId),
+        bookRepository.observeNotes(bookId),
         sessionsFlow,
         logsFlow,
         userPreferences.dayCutoffHour,
@@ -87,19 +90,22 @@ class BookDetailViewModel(
         @Suppress("UNCHECKED_CAST")
         val links = values[1] as List<BookLink>
         @Suppress("UNCHECKED_CAST")
-        val sessions = values[2] as List<ReadingSession>
+        val notes = values[2] as List<BookNote>
         @Suppress("UNCHECKED_CAST")
-        val logs = values[3] as List<ReadingLog>
-        val cutoff = values[4] as Int
-        val selId = values[5] as Long?
-        val showSheet = values[6] as Boolean
-        val editTarget = values[7] as ReadingLog?
-        val err = values[8] as String?
+        val sessions = values[3] as List<ReadingSession>
+        @Suppress("UNCHECKED_CAST")
+        val logs = values[4] as List<ReadingLog>
+        val cutoff = values[5] as Int
+        val selId = values[6] as Long?
+        val showSheet = values[7] as Boolean
+        val editTarget = values[8] as ReadingLog?
+        val err = values[9] as String?
 
         val selectedSession = sessions.firstOrNull { it.id == selId } ?: sessions.firstOrNull()
         BookDetailUiState(
             book = book,
             links = links,
+            notes = notes,
             sessions = sessions,
             selectedSession = selectedSession,
             logs = logs,
@@ -239,6 +245,39 @@ class BookDetailViewModel(
         viewModelScope.launch {
             bookRepository.deleteBook(bookId)
             _effects.send(BookDetailUiEffect.BookDeleted)
+        }
+    }
+
+    fun addNote(pageNumber: Int?, quoteText: String, memoText: String?) {
+        if (quoteText.isBlank()) {
+            viewModelScope.launch {
+                _effects.send(BookDetailUiEffect.ShowSnackbar("문장 또는 메모 내용을 입력해 주세요."))
+            }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                bookRepository.addNote(
+                    bookId = bookId,
+                    pageNumber = pageNumber,
+                    quoteText = quoteText,
+                    memoText = memoText
+                )
+            }.fold(
+                onSuccess = {
+                    _effects.send(BookDetailUiEffect.ShowSnackbar("메모/하이라이트를 저장했습니다."))
+                },
+                onFailure = { error ->
+                    _effects.send(BookDetailUiEffect.ShowSnackbar(error.message ?: "메모 저장 실패"))
+                }
+            )
+        }
+    }
+
+    fun deleteNote(noteId: Long) {
+        viewModelScope.launch {
+            bookRepository.deleteNote(noteId)
+            _effects.send(BookDetailUiEffect.ShowSnackbar("메모를 삭제했습니다."))
         }
     }
 }

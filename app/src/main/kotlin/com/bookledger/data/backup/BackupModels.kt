@@ -30,7 +30,19 @@ data class BackupData(
     val books: List<BackupBook>,
     @SerialName("book_links") val bookLinks: List<BackupBookLink>,
     @SerialName("reading_sessions") val readingSessions: List<BackupReadingSession>,
-    @SerialName("reading_logs") val readingLogs: List<BackupReadingLog>
+    @SerialName("reading_logs") val readingLogs: List<BackupReadingLog>,
+    @SerialName("book_notes") val bookNotes: List<BackupBookNote> = emptyList()
+)
+
+@Serializable
+data class BackupBookNote(
+    val id: Long,
+    val uuid: String,
+    @SerialName("book_id") val bookId: Long,
+    @SerialName("page_number") val pageNumber: Int? = null,
+    @SerialName("quote_text") val quoteText: String,
+    @SerialName("memo_text") val memoText: String? = null,
+    @SerialName("created_at") val createdAt: Long
 )
 
 @Serializable
@@ -49,6 +61,8 @@ data class BackupBook(
     @SerialName("total_pages") val totalPages: Int = 0,
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("cover_local_path") val coverLocalPath: String? = null,
+    val tags: String = "",
+    @SerialName("due_date") val dueDate: String? = null,
     val source: String,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long

@@ -1,7 +1,11 @@
 package com.bookledger.ui.detail
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,16 +22,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -36,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -49,19 +57,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bookledger.domain.model.BookNote
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.SessionStatus
 import com.bookledger.ui.components.BookCoverImage
+import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.QuickLogBottomSheet
 import com.bookledger.ui.components.StatusBadge
+import com.bookledger.ui.components.TempCaptureFile
+import com.bookledger.ui.scanner.MlKitKoreanCoverOcr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +96,7 @@ fun BookDetailScreen(
 
     var showDeleteBookDialog by remember { mutableStateOf(false) }
     var showCompleteDialog by remember { mutableStateOf(false) }
+    var showAddNoteDialog by remember { mutableStateOf(false) }
     var totalPagesPrompt by remember { mutableStateOf<Int?>(null) }
     var donePrompt by remember { mutableStateOf(false) }
 
@@ -319,6 +338,42 @@ fun BookDetailScreen(
                 }
             }
 
+            item {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "독서 메모 & 하이라이트 (${state.notes.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = { showAddNoteDialog = true }) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("문장/메모 추가")
+                    }
+                }
+            }
+
+            if (state.notes.isEmpty()) {
+                item {
+                    Text(
+                        text = "인상 깊은 구절을 촬영(OCR)하거나 메모로 남겨 보세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                items(state.notes, key = { "note_${it.id}" }) { note ->
+                    NoteRowCard(
+                        note = note,
+                        onDelete = { viewModel.deleteNote(note.id) }
+                    )
+                }
+            }
+
             item { Spacer(Modifier.height(72.dp)) }
         }
     }
@@ -431,6 +486,177 @@ fun BookDetailScreen(
             }
         )
     }
+
+    if (showAddNoteDialog) {
+        AddNoteWithOcrDialog(
+            defaultPage = session?.currentPage?.takeIf { it > 0 }?.toString().orEmpty(),
+            onDismiss = { showAddNoteDialog = false },
+            onSave = { pageNum, quote, memo ->
+                viewModel.addNote(pageNum, quote, memo)
+                showAddNoteDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun NoteRowCard(
+    note: BookNote,
+    onDelete: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                if (note.pageNumber != null) {
+                    Text(
+                        "p.${note.pageNumber}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    "\"${note.quoteText}\"",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                if (!note.memoText.isNullOrBlank()) {
+                    Text(
+                        note.memoText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Outlined.Delete, contentDescription = "메모 삭제")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddNoteWithOcrDialog(
+    defaultPage: String,
+    onDismiss: () -> Unit,
+    onSave: (pageNumber: Int?, quoteText: String, memoText: String?) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ocrEngine = remember { MlKitKoreanCoverOcr() }
+
+    var pageText by remember { mutableStateOf(defaultPage) }
+    var quoteText by remember { mutableStateOf("") }
+    var memoText by remember { mutableStateOf("") }
+    var isScanning by remember { mutableStateOf(false) }
+    var ocrHint by remember { mutableStateOf<String?>(null) }
+    var pendingCapture by remember { mutableStateOf<TempCaptureFile?>(null) }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capture = pendingCapture
+        pendingCapture = null
+        if (!success || capture == null) {
+            capture?.file?.delete()
+            return@rememberLauncherForActivityResult
+        }
+        isScanning = true
+        ocrHint = null
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { capture.file.readBytes() }.getOrNull().also { capture.file.delete() }
+            }
+            val blocks = if (bytes != null) ocrEngine.extractTextBlocks(bytes) else emptyList()
+            isScanning = false
+            if (blocks.isNotEmpty()) {
+                val joined = blocks.joinToString(" ")
+                quoteText = if (quoteText.isBlank()) joined else "$quoteText\n$joined"
+                ocrHint = "문장을 인식했습니다. 필요하면 다듬어 주세요."
+            } else {
+                ocrHint = "글자를 인식하지 못했습니다. 선명하게 다시 찍거나 직접 입력해 주세요."
+            }
+        }
+    }
+
+    val launchCamera = {
+        val capture = PageNumberOcr.createTempCaptureFile(context)
+        pendingCapture = capture
+        takePictureLauncher.launch(capture.uri)
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchCamera() else ocrHint = "카메라 권한이 거부되었습니다."
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("메모 / 문장 하이라이트 추가") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = pageText,
+                    onValueChange = { pageText = it.filter(Char::isDigit) },
+                    label = { Text("페이지 번호 (선택)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = quoteText,
+                    onValueChange = { quoteText = it },
+                    label = { Text("인상 깊은 문장 / 메모 *") },
+                    trailingIcon = {
+                        if (isScanning) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) launchCamera() else permLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            ) {
+                                Icon(Icons.Outlined.PhotoCamera, contentDescription = "카메라로 문장 인식")
+                            }
+                        }
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ocrHint?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedTextField(
+                    value = memoText,
+                    onValueChange = { memoText = it },
+                    label = { Text("내 생각 (선택)") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(pageText.toIntOrNull(), quoteText, memoText) },
+                enabled = quoteText.isNotBlank()
+            ) { Text("저장") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        }
+    )
 }
 
 @Composable

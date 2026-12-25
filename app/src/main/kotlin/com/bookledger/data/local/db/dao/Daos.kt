@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Update
 import com.bookledger.data.local.db.entity.BookEntity
 import com.bookledger.data.local.db.entity.BookLinkEntity
+import com.bookledger.data.local.db.entity.BookNoteEntity
 import com.bookledger.data.local.db.entity.ReadingLogEntity
 import com.bookledger.data.local.db.entity.ReadingSessionEntity
 import kotlinx.coroutines.flow.Flow
@@ -224,6 +225,21 @@ interface StatsDao {
 }
 
 @Dao
+interface BookNoteDao {
+    @Query("SELECT * FROM book_notes WHERE book_id = :bookId ORDER BY created_at DESC, id DESC")
+    fun observeByBookId(bookId: Long): Flow<List<BookNoteEntity>>
+
+    @Query("SELECT * FROM book_notes WHERE book_id = :bookId ORDER BY created_at DESC, id DESC")
+    suspend fun findByBookId(bookId: Long): List<BookNoteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(note: BookNoteEntity): Long
+
+    @Query("DELETE FROM book_notes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
 interface BackupDao {
     @Query("SELECT * FROM books ORDER BY id ASC")
     suspend fun getAllBooks(): List<BookEntity>
@@ -236,6 +252,12 @@ interface BackupDao {
 
     @Query("SELECT * FROM reading_logs ORDER BY id ASC")
     suspend fun getAllLogs(): List<ReadingLogEntity>
+
+    @Query("SELECT * FROM book_notes ORDER BY id ASC")
+    suspend fun getAllNotes(): List<BookNoteEntity>
+
+    @Query("DELETE FROM book_notes")
+    suspend fun clearNotes()
 
     @Query("DELETE FROM reading_logs")
     suspend fun clearLogs()
@@ -260,4 +282,7 @@ interface BackupDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLogs(logs: List<ReadingLogEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNotes(notes: List<BookNoteEntity>)
 }

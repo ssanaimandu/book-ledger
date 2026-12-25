@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.db.entity.BookEntity
 import com.bookledger.data.local.db.entity.BookLinkEntity
+import com.bookledger.data.local.db.entity.BookNoteEntity
 import com.bookledger.data.local.db.entity.ReadingLogEntity
 import com.bookledger.data.local.db.entity.ReadingSessionEntity
 import com.bookledger.data.local.db.entity.toDomain
@@ -15,7 +16,9 @@ import com.bookledger.domain.logic.SessionStateRules
 import com.bookledger.domain.logic.UrlValidator
 import com.bookledger.domain.model.Book
 import com.bookledger.domain.model.BookLink
+import com.bookledger.domain.model.BookNote
 import com.bookledger.domain.model.BookSource
+import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.LibraryBookItem
 import com.bookledger.domain.model.ReadingLog
@@ -49,7 +52,8 @@ sealed interface LogMutationResult {
 
 data class DuplicateBookInfo(
     val book: Book,
-    val latestSession: ReadingSession
+    val latestSession: ReadingSession,
+    val primaryLinkUrl: String? = null
 )
 
 class BookRepository(
@@ -99,6 +103,33 @@ class BookRepository(
     fun observeLogs(sessionId: Long): Flow<List<ReadingLog>> =
         database.readingLogDao().observeBySessionId(sessionId).map { list -> list.map { it.toDomain() } }
 
+    fun observeNotes(bookId: Long): Flow<List<BookNote>> =
+        database.bookNoteDao().observeByBookId(bookId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun addNote(
+        bookId: Long,
+        pageNumber: Int?,
+        quoteText: String,
+        memoText: String?
+    ): Long {
+        val cleanQuote = quoteText.trim()
+        require(cleanQuote.isNotEmpty()) { "메모 또는 문장을 입력해 주세요." }
+        return database.bookNoteDao().insert(
+            BookNoteEntity(
+                uuid = UUID.randomUUID().toString(),
+                bookId = bookId,
+                pageNumber = pageNumber?.takeIf { it > 0 },
+                quoteText = cleanQuote,
+                memoText = memoText?.trim()?.takeIf { it.isNotEmpty() },
+                createdAt = nowMillis()
+            )
+        )
+    }
+
+    suspend fun deleteNote(noteId: Long) {
+        database.bookNoteDao().deleteById(noteId)
+    }
+
     suspend fun findBook(bookId: Long): Book? = database.bookDao().findById(bookId)?.toDomain()
 
     suspend fun findBookLinks(bookId: Long): List<BookLink> =
@@ -108,7 +139,13 @@ class BookRepository(
         val book = database.bookDao().findByIsbn13(isbn13) ?: return null
         val latest = database.readingSessionDao().findByBookId(book.id).maxByOrNull { it.sessionNumber }
             ?: return null
-        return DuplicateBookInfo(book = book.toDomain(), latestSession = latest.toDomain())
+        val links = database.bookLinkDao().findByBookId(book.id)
+        val primaryUrl = links.firstOrNull { it.isPrimary }?.url ?: links.firstOrNull()?.url
+        return DuplicateBookInfo(
+            book = book.toDomain(),
+            latestSession = latest.toDomain(),
+            primaryLinkUrl = primaryUrl
+        )
     }
 
     suspend fun createBookWithInitialSession(
@@ -127,7 +164,9 @@ class BookRepository(
         initialStatus: SessionStatus,
         links: List<BookLink>,
         finishedDate: String? = null,
-        customCoverBytes: ByteArray? = null
+        customCoverBytes: ByteArray? = null,
+        tags: List<String> = emptyList(),
+        dueDate: String? = null
     ): Long {
         val now = nowMillis()
         val bookUuid = UUID.randomUUID().toString()
@@ -150,6 +189,8 @@ class BookRepository(
                     totalPages = totalPages.coerceAtLeast(0),
                     coverUrl = normalizedCoverUrl,
                     coverLocalPath = null,
+                    tags = BookTagHelper.encode(tags),
+                    dueDate = dueDate?.trim()?.takeIf { it.isNotEmpty() },
                     source = source.name,
                     createdAt = now,
                     updatedAt = now
@@ -219,7 +260,10 @@ class BookRepository(
         coverUrl: String?,
         links: List<BookLink>,
         customCoverBytes: ByteArray? = null,
-        clearCoverLocalPath: Boolean = false
+        clearCoverLocalPath: Boolean = false,
+        tags: List<String>? = null,
+        dueDate: String? = null,
+        updateDueDate: Boolean = false
     ) {
         val now = nowMillis()
         val normalizedCoverUrl = coverUrl?.takeIf { it.isNotBlank() }?.let(UrlValidator::normalizeToHttps)
@@ -251,6 +295,8 @@ class BookRepository(
                     totalPages = totalPages.coerceAtLeast(0),
                     coverUrl = normalizedCoverUrl,
                     coverLocalPath = nextLocalPath,
+                    tags = if (tags != null) BookTagHelper.encode(tags) else existing.tags,
+                    dueDate = if (updateDueDate) dueDate?.trim()?.takeIf { it.isNotEmpty() } else existing.dueDate,
                     updatedAt = now
                 )
             )

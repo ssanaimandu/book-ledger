@@ -84,6 +84,7 @@ data class HomeServerRecognizeCoverResponseDto(
 
 @Serializable
 data class HomeServerBackupSnapshotDto(
+    val userId: String = "",
     val filename: String = "",
     val sourceMode: String = "",
     val schemaVersion: Int = 1,
@@ -92,6 +93,43 @@ data class HomeServerBackupSnapshotDto(
     val sizeBytes: Long = 0L,
     val sha256: String = "",
     val createdAt: Long = 0L
+)
+
+@Serializable
+data class HomeServerBackupListResponseDto(
+    val userId: String = "",
+    val snapshots: List<HomeServerBackupSnapshotDto> = emptyList()
+)
+
+@Serializable
+data class MonthlyReportRequestDto(
+    val yearMonth: String,
+    val totalPages: Int = 0,
+    val completedCount: Int = 0,
+    val activeDays: Int = 0,
+    val streakDays: Int = 0,
+    val topCategories: List<String> = emptyList(),
+    val completedBooks: List<String> = emptyList(),
+    val readingBooks: List<String> = emptyList(),
+    val forceRefresh: Boolean = false
+)
+
+@Serializable
+data class MonthlyReportRecommendationDto(
+    val title: String = "",
+    val author: String = "",
+    val reason: String = ""
+)
+
+@Serializable
+data class MonthlyReportResponseDto(
+    val yearMonth: String = "",
+    val cached: Boolean = false,
+    val modelUsed: String = "",
+    val generatedAt: Long = 0L,
+    val summary: String = "",
+    val highlights: List<String> = emptyList(),
+    val recommendations: List<MonthlyReportRecommendationDto> = emptyList()
 )
 
 data class HomeServerCoverResult(

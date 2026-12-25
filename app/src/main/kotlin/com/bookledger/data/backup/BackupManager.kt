@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.db.entity.BookEntity
 import com.bookledger.data.local.db.entity.BookLinkEntity
+import com.bookledger.data.local.db.entity.BookNoteEntity
 import com.bookledger.data.local.db.entity.ReadingLogEntity
 import com.bookledger.data.local.db.entity.ReadingSessionEntity
 import com.bookledger.data.local.file.CoverImageManager
@@ -32,6 +33,7 @@ class BackupManager(
         val links = backupDao.getAllBookLinks().map { it.toBackup() }
         val sessions = backupDao.getAllSessions().map { it.toBackup() }
         val logs = backupDao.getAllLogs().map { it.toBackup() }
+        val notes = backupDao.getAllNotes().map { it.toBackup() }
 
         val envelope = BackupEnvelope(
             formatVersion = BackupEnvelope.CURRENT_FORMAT_VERSION,
@@ -48,7 +50,8 @@ class BackupManager(
                 books = books,
                 bookLinks = links,
                 readingSessions = sessions,
-                readingLogs = logs
+                readingLogs = logs,
+                bookNotes = notes
             )
         )
         json.encodeToString(envelope)
@@ -76,6 +79,7 @@ class BackupManager(
         database.withTransaction {
             val backupDao = database.backupDao()
             // Clear child -> parent
+            backupDao.clearNotes()
             backupDao.clearLogs()
             backupDao.clearSessions()
             backupDao.clearBookLinks()
@@ -86,6 +90,9 @@ class BackupManager(
             backupDao.insertBookLinks(validated.data.bookLinks.map { it.toEntity() })
             backupDao.insertSessions(validated.data.readingSessions.map { it.toEntity() })
             backupDao.insertLogs(validated.data.readingLogs.map { it.toEntity() })
+            if (validated.data.bookNotes.isNotEmpty()) {
+                backupDao.insertNotes(validated.data.bookNotes.map { it.toEntity() })
+            }
         }
 
         if (!preserveCoverPaths) {
@@ -123,6 +130,8 @@ class BackupManager(
         totalPages = totalPages,
         coverUrl = coverUrl,
         coverLocalPath = coverLocalPath,
+        tags = tags,
+        dueDate = dueDate,
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt
@@ -143,6 +152,8 @@ class BackupManager(
         totalPages = totalPages,
         coverUrl = coverUrl,
         coverLocalPath = if (preserveCoverPaths) coverLocalPath else null,
+        tags = tags,
+        dueDate = dueDate?.takeIf { it.isNotBlank() },
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt
@@ -219,6 +230,26 @@ class BackupManager(
         startPage = startPage,
         endPage = endPage,
         deltaPages = deltaPages,
+        createdAt = createdAt
+    )
+
+    private fun BookNoteEntity.toBackup() = BackupBookNote(
+        id = id,
+        uuid = uuid,
+        bookId = bookId,
+        pageNumber = pageNumber,
+        quoteText = quoteText,
+        memoText = memoText,
+        createdAt = createdAt
+    )
+
+    private fun BackupBookNote.toEntity() = BookNoteEntity(
+        id = id,
+        uuid = uuid,
+        bookId = bookId,
+        pageNumber = pageNumber,
+        quoteText = quoteText,
+        memoText = memoText,
         createdAt = createdAt
     )
 }

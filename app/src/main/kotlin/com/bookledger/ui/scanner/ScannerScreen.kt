@@ -629,13 +629,35 @@ fun ScannerScreen(
         }
 
         is ScanState.Duplicate -> {
-            val isActive = s.info.latestSession.status == SessionStatus.WISH ||
-                s.info.latestSession.status == SessionStatus.READING
+            val status = s.info.latestSession.status
+            val isActive = status == SessionStatus.WISH || status == SessionStatus.READING
             val nextSessionNumber = s.info.latestSession.sessionNumber + 1
+            val statusNotice = when (status) {
+                SessionStatus.WISH -> "이미 '읽고 싶은 책(WISH)'에 담아둔 도서입니다!"
+                SessionStatus.DONE -> "이미 완독한 도서입니다. 중복 구매에 주의하세요!"
+                SessionStatus.READING -> "현재 읽고 있는 도서입니다."
+                SessionStatus.DROPPED -> "이전에 중단한 도서입니다."
+            }
+            val tagsText = if (s.info.book.tags.isNotEmpty()) {
+                "\n태그: " + s.info.book.tags.joinToString(" ") { "#$it" }
+            } else ""
             AlertDialog(
                 onDismissRequest = viewModel::resetToScanning,
-                title = { Text("이미 서재에 등록된 책입니다") },
-                text = { Text("'${s.info.book.title}' (${s.info.book.author})") },
+                title = { Text(if (status == SessionStatus.WISH) "위시리스트에 있는 책입니다" else "이미 서재에 등록된 책입니다") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("$statusNotice\n'${s.info.book.title}' (${s.info.book.author})$tagsText")
+                        s.info.primaryLinkUrl?.let { linkUrl ->
+                            OutlinedButton(onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl)))
+                                }
+                            }) {
+                                Text("서점 / 구매 링크 열기")
+                            }
+                        }
+                    }
+                },
                 confirmButton = {
                     Button(onClick = { onOpenDetail(s.info.book.id) }) {
                         Text("기존 기록 열기")

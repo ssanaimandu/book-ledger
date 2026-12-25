@@ -33,10 +33,37 @@ data class Book(
     val totalPages: Int = 0,
     val coverUrl: String? = null,
     val coverLocalPath: String? = null,
+    val tags: List<String> = emptyList(),
+    val dueDate: String? = null,
     val source: BookSource = BookSource.MANUAL,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )
+
+data class BookNote(
+    val id: Long = 0L,
+    val uuid: String,
+    val bookId: Long,
+    val pageNumber: Int? = null,
+    val quoteText: String,
+    val memoText: String? = null,
+    val createdAt: Long = 0L
+)
+
+object BookTagHelper {
+    val PRESET_TAGS = listOf("소장", "도서관", "인생책", "전자책", "개발")
+
+    fun normalizeTag(raw: String): String =
+        raw.trim().removePrefix("#").replace(",", "").trim().take(20)
+
+    fun decode(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(",").map(::normalizeTag).filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun encode(tags: List<String>): String =
+        tags.map(::normalizeTag).filter { it.isNotEmpty() }.distinct().joinToString(",")
+}
 
 data class BookLink(
     val id: Long = 0L,

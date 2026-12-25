@@ -68,7 +68,9 @@ class BookLedgerViewModelFactory(
         modelClass.isAssignableFrom(StatsViewModel::class.java) -> StatsViewModel(
             statsRepository = container.statsRepository,
             userPreferences = container.userPreferences,
-            logicalDateProvider = container.logicalDateProvider
+            logicalDateProvider = container.logicalDateProvider,
+            homeServerClient = container.homeServerClient,
+            bookRepository = container.bookRepository
         ) as T
 
         modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(

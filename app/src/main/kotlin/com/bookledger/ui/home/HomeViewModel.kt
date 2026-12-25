@@ -23,6 +23,8 @@ import java.time.LocalDate
 data class HomeUiState(
     val books: List<LibraryBookItem> = emptyList(),
     val selectedStatus: SessionStatus? = null,
+    val availableTags: List<String> = emptyList(),
+    val selectedTag: String? = null,
     val searchQuery: String = "",
     val sortOption: LibrarySortOption = LibrarySortOption.RECENT_LOG,
     val logicalToday: LocalDate = LocalDate.now(),
@@ -44,6 +46,7 @@ class HomeViewModel(
 ) : ViewModel() {
 
     private val selectedStatus = MutableStateFlow<SessionStatus?>(null)
+    private val selectedTag = MutableStateFlow<String?>(null)
     private val searchQuery = MutableStateFlow("")
     private val sortOption = MutableStateFlow(LibrarySortOption.RECENT_LOG)
     private val quickLogTarget = MutableStateFlow<LibraryBookItem?>(null)
@@ -55,6 +58,7 @@ class HomeViewModel(
     val uiState: StateFlow<HomeUiState> = combine(
         bookRepository.observeLibraryItems(),
         selectedStatus,
+        selectedTag,
         searchQuery,
         sortOption,
         userPreferences.dayCutoffHour,
@@ -64,19 +68,25 @@ class HomeViewModel(
         @Suppress("UNCHECKED_CAST")
         val allItems = values[0] as List<LibraryBookItem>
         val status = values[1] as SessionStatus?
-        val query = values[2] as String
-        val sort = values[3] as LibrarySortOption
-        val cutoff = values[4] as Int
-        val target = values[5] as LibraryBookItem?
-        val logErr = values[6] as String?
+        val tag = values[2] as String?
+        val query = values[3] as String
+        val sort = values[4] as LibrarySortOption
+        val cutoff = values[5] as Int
+        val target = values[6] as LibraryBookItem?
+        val logErr = values[7] as String?
+
+        val availableTags = allItems.flatMap { it.book.tags }.distinct().sorted()
+        val effectiveTag = tag?.takeIf { it in availableTags }
 
         val filtered = allItems
             .filter { status == null || it.latestSession.status == status }
+            .filter { effectiveTag == null || effectiveTag in it.book.tags }
             .filter { item ->
                 val q = query.trim()
                 q.isEmpty() ||
                     item.book.title.contains(q, ignoreCase = true) ||
-                    item.book.author.contains(q, ignoreCase = true)
+                    item.book.author.contains(q, ignoreCase = true) ||
+                    item.book.tags.any { it.contains(q, ignoreCase = true) }
             }
 
         val sorted = when (sort) {
@@ -98,6 +108,8 @@ class HomeViewModel(
         HomeUiState(
             books = sorted,
             selectedStatus = status,
+            availableTags = availableTags,
+            selectedTag = effectiveTag,
             searchQuery = query,
             sortOption = sort,
             logicalToday = logicalDateProvider.currentLogicalDate(cutoff),
@@ -113,6 +125,10 @@ class HomeViewModel(
 
     fun onStatusFilterChange(status: SessionStatus?) {
         selectedStatus.value = status
+    }
+
+    fun onTagFilterChange(tag: String?) {
+        selectedTag.value = if (selectedTag.value == tag) null else tag
     }
 
     fun onSearchQueryChange(query: String) {

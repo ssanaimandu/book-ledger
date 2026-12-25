@@ -1,0 +1,65 @@
+package com.bookledger.data.remote.homeserver
+
+import com.bookledger.domain.model.HomeServerConfig
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HomeServerReportAndSnapshotsTest {
+
+    private val cfg = HomeServerConfig(
+        enabled = true,
+        baseUrl = "https://bookledger.tail11f7a2.ts.net",
+        apiToken = "secret-tok"
+    )
+
+    @Test
+    fun generatesMonthlyReportAndListsSnapshots() = runTest {
+        val engine = MockEngine { req ->
+            when {
+                req.url.encodedPath == "/api/reports/monthly" -> respond(
+                    content = """{"yearMonth":"2026-12","cached":true,"modelUsed":"book-report-text","generatedAt":1000,"summary":"꾸준히 읽으셨습니다.","highlights":["총 584p"],"recommendations":[{"title":"리팩터링 2판","author":"마틴 파울러","reason":"추천"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                req.url.encodedPath == "/api/backups" -> respond(
+                    content = """{"userId":"default","snapshots":[{"userId":"default","filename":"bookledger_backup_20261225_223000.blbak","sourceMode":"manual","schemaVersion":2,"appVersion":"1.2.0-rc.1","bookCount":5,"sizeBytes":2048,"sha256":"abc","createdAt":1000}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> respond(
+                    content = "BLBK-BYTES",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.OctetStream.toString())
+                )
+            }
+        }
+        val client = HomeServerClient(
+            httpClient = HttpClient(engine),
+            visionHttpClient = HttpClient(engine),
+            configProvider = { cfg }
+        )
+
+        val reportRes = client.generateMonthlyReport(MonthlyReportRequestDto(yearMonth = "2026-12", totalPages = 584))
+        assertTrue(reportRes.isSuccess)
+        assertTrue(reportRes.getOrThrow().cached)
+        assertEquals("리팩터링 2판", reportRes.getOrThrow().recommendations.single().title)
+
+        val listRes = client.listBackups()
+        assertTrue(listRes.isSuccess)
+        val snap = listRes.getOrThrow().single()
+        assertEquals("bookledger_backup_20261225_223000.blbak", snap.filename)
+
+        val dlRes = client.downloadBackupBytesByFilename(snap.filename)
+        assertTrue(dlRes.isSuccess)
+        assertEquals("BLBK-BYTES", dlRes.getOrThrow().toString(Charsets.UTF_8))
+    }
+}

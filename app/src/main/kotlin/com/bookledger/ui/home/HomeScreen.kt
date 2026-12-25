@@ -59,6 +59,8 @@ import com.bookledger.ui.components.BookCoverImage
 import com.bookledger.ui.components.QuickLogBottomSheet
 import com.bookledger.ui.components.StatusBadge
 import com.bookledger.ui.components.displayLabel
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun HomeScreen(
@@ -165,11 +167,30 @@ fun HomeScreen(
             }
         }
 
+        if (state.availableTags.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                state.availableTags.forEach { tag ->
+                    FilterChip(
+                        selected = state.selectedTag == tag,
+                        onClick = { viewModel.onTagFilterChange(tag) },
+                        label = { Text("#$tag") }
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
 
         if (!state.isLoading && state.books.isEmpty()) {
             EmptyLibraryState(
-                hasFilter = state.selectedStatus != null || state.searchQuery.isNotBlank(),
+                hasFilter = state.selectedStatus != null || state.selectedTag != null || state.searchQuery.isNotBlank(),
                 onScanClick = onScanClick,
                 onManualAddClick = onManualAddClick,
                 modifier = Modifier.weight(1f)
@@ -183,6 +204,7 @@ fun HomeScreen(
                 items(state.books, key = { it.book.id }) { item ->
                     LibraryBookCard(
                         item = item,
+                        logicalToday = state.logicalToday,
                         onClick = { onBookClick(item.book.id) },
                         onQuickLogClick = { viewModel.openQuickLog(item) }
                     )
@@ -241,6 +263,7 @@ fun HomeScreen(
 @Composable
 private fun LibraryBookCard(
     item: LibraryBookItem,
+    logicalToday: LocalDate,
     onClick: () -> Unit,
     onQuickLogClick: () -> Unit
 ) {
@@ -295,6 +318,43 @@ private fun LibraryBookCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+                    item.book.dueDate?.let { dueStr ->
+                        val due = runCatching { LocalDate.parse(dueStr) }.getOrNull()
+                        if (due != null && item.latestSession.status != SessionStatus.DONE) {
+                            val days = ChronoUnit.DAYS.between(logicalToday, due)
+                            val badgeText = when {
+                                days < 0 -> "연체 +${-days}일"
+                                days == 0L -> "반납 D-Day"
+                                else -> "반납 D-$days"
+                            }
+                            Surface(
+                                color = if (days <= 1) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (days <= 1) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                if (item.book.tags.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        item.book.tags.take(4).forEach { tag ->
+                            Text(
+                                text = "#$tag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
                 Text(

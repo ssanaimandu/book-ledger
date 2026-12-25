@@ -1,17 +1,23 @@
 package com.bookledger.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -20,6 +26,7 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -32,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -53,11 +61,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bookledger.data.backup.EncryptedBackupArchive
+import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.HomeServerConfig
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -324,6 +336,10 @@ fun SettingsScreen(
 
     if (state.showHomeServerRestoreDialog) {
         EncryptedRestorePassphraseDialog(
+            isLoadingSnapshots = state.isLoadingSnapshots,
+            snapshots = state.serverSnapshots,
+            selectedFilename = state.selectedSnapshotFilename,
+            onSelectSnapshot = viewModel::selectServerSnapshot,
             onDismiss = viewModel::dismissHomeServerRestoreDialog,
             onConfirm = viewModel::confirmHomeServerRestore
         )
@@ -402,11 +418,16 @@ private fun EncryptedBackupPassphraseDialog(
 
 @Composable
 private fun EncryptedRestorePassphraseDialog(
+    isLoadingSnapshots: Boolean,
+    snapshots: List<HomeServerBackupSnapshotDto>,
+    selectedFilename: String?,
+    onSelectSnapshot: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var passphrase by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    val fmt = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -414,10 +435,59 @@ private fun EncryptedRestorePassphraseDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "홈서버의 최신 백업으로 복원하면 현재 기기의 모든 도서, 독서 기록, 설정, 표지 이미지가 덮어씌워집니다. 암호가 틀리면 기존 데이터는 변경되지 않습니다.",
+                    "복원할 백업 시점을 선택하고 암호를 입력하세요. 암호가 틀리면 기존 데이터는 변경되지 않습니다.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (isLoadingSnapshots) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("백업 목록 불러오는 중...", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (snapshots.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 170.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        snapshots.forEachIndexed { idx, snap ->
+                            val ts = Instant.ofEpochSecond(snap.createdAt)
+                                .atZone(ZoneId.systemDefault())
+                                .format(fmt)
+                            val sizeText = if (snap.sizeBytes >= 1048576L) {
+                                String.format("%.1fMB", snap.sizeBytes / 1048576.0)
+                            } else {
+                                "${(snap.sizeBytes / 1024L).coerceAtLeast(1L)}KB"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectSnapshot(snap.filename) }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedFilename == snap.filename,
+                                    onClick = { onSelectSnapshot(snap.filename) }
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("$ts · ${snap.bookCount}권 · $sizeText")
+                                        if (idx == 0) append(" (최신)")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
@@ -468,6 +538,13 @@ private fun HomeServerCard(
         mutableStateOf(savedConfig.fallbackToDirectKeys)
     }
     var showToken by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val qrPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showQrScanner = true
+    }
 
     val draftConfig = HomeServerConfig(
         enabled = enabled,
@@ -475,6 +552,25 @@ private fun HomeServerCard(
         apiToken = apiToken,
         fallbackToDirectKeys = fallbackDirect
     )
+
+    if (showQrScanner) {
+        QrSetupScannerDialog(
+            onDismiss = { showQrScanner = false },
+            onScanned = { payload ->
+                showQrScanner = false
+                enabled = true
+                baseUrl = payload.baseUrl
+                apiToken = payload.apiToken
+                val scannedConfig = HomeServerConfig(
+                    enabled = true,
+                    baseUrl = payload.baseUrl,
+                    apiToken = payload.apiToken,
+                    fallbackToDirectKeys = fallbackDirect
+                )
+                onTestConnection(scannedConfig)
+            }
+        )
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -494,6 +590,21 @@ private fun HomeServerCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            OutlinedButton(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) showQrScanner = true else qrPermissionLauncher.launch(Manifest.permission.CAMERA)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("관리자 QR 스캔으로 자동 입력")
+            }
 
             OutlinedTextField(
                 value = baseUrl,

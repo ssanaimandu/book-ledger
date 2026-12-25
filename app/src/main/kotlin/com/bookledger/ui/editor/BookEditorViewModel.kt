@@ -12,6 +12,7 @@ import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.model.BookLink
 import com.bookledger.domain.model.BookMetadata
 import com.bookledger.domain.model.BookSource
+import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.SessionStatus
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,8 @@ data class BookEditorUiState(
     val coverLocalPath: String? = null,
     val customCoverBytes: ByteArray? = null,
     val clearCoverLocalPath: Boolean = false,
+    val tags: List<String> = emptyList(),
+    val dueDate: String = "",
     val source: BookSource = BookSource.MANUAL,
     val initialStatus: SessionStatus = SessionStatus.READING,
     val links: List<EditableLinkItem> = emptyList(),
@@ -152,6 +155,27 @@ class BookEditorViewModel(
         }
     }
 
+    fun toggleTag(rawTag: String) {
+        val tag = BookTagHelper.normalizeTag(rawTag)
+        if (tag.isEmpty()) return
+        _uiState.update { state ->
+            val updated = if (tag in state.tags) state.tags - tag else state.tags + tag
+            state.copy(tags = updated)
+        }
+    }
+
+    fun addTag(rawTag: String) {
+        val tag = BookTagHelper.normalizeTag(rawTag)
+        if (tag.isEmpty()) return
+        _uiState.update { state ->
+            if (tag in state.tags) state else state.copy(tags = state.tags + tag)
+        }
+    }
+
+    fun setDueDate(dateStr: String?) {
+        _uiState.update { it.copy(dueDate = dateStr?.trim().orEmpty()) }
+    }
+
     private fun loadExistingBook(bookId: Long) {
         viewModelScope.launch {
             val book = bookRepository.findBook(bookId) ?: return@launch
@@ -171,6 +195,8 @@ class BookEditorViewModel(
                     totalPages = if (book.totalPages > 0) book.totalPages.toString() else "",
                     coverUrl = book.coverUrl,
                     coverLocalPath = book.coverLocalPath,
+                    tags = book.tags,
+                    dueDate = book.dueDate.orEmpty(),
                     source = book.source,
                     links = links.map { link ->
                         EditableLinkItem(
@@ -336,7 +362,10 @@ class BookEditorViewModel(
                         coverUrl = state.coverUrl,
                         links = domainLinks,
                         customCoverBytes = state.customCoverBytes,
-                        clearCoverLocalPath = state.clearCoverLocalPath
+                        clearCoverLocalPath = state.clearCoverLocalPath,
+                        tags = state.tags,
+                        dueDate = state.dueDate.ifBlank { null },
+                        updateDueDate = true
                     )
                     editingBookId
                 } else {
@@ -368,7 +397,9 @@ class BookEditorViewModel(
                         initialStatus = state.initialStatus,
                         links = domainLinks,
                         finishedDate = finishedDate,
-                        customCoverBytes = state.customCoverBytes
+                        customCoverBytes = state.customCoverBytes,
+                        tags = state.tags,
+                        dueDate = state.dueDate.ifBlank { null }
                     )
                 }
             }.fold(

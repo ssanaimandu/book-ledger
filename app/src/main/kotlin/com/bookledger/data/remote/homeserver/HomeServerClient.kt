@@ -19,6 +19,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class HomeServerClient(
@@ -163,6 +164,37 @@ class HomeServerClient(
         }
         ensureSuccess(response)
         response.readRawBytes()
+    }
+
+    suspend fun listBackups(): Result<List<HomeServerBackupSnapshotDto>> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = httpClient.get("${cfg.normalizedBaseUrl}/api/backups") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+        }
+        ensureSuccess(response)
+        json.decodeFromString(HomeServerBackupListResponseDto.serializer(), response.bodyAsText()).snapshots
+    }
+
+    suspend fun downloadBackupBytesByFilename(filename: String): Result<ByteArray> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = visionHttpClient.get("${cfg.normalizedBaseUrl}/api/backups/$filename") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+        }
+        ensureSuccess(response)
+        response.readRawBytes()
+    }
+
+    suspend fun generateMonthlyReport(
+        requestDto: MonthlyReportRequestDto
+    ): Result<MonthlyReportResponseDto> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = visionHttpClient.post("${cfg.normalizedBaseUrl}/api/reports/monthly") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(MonthlyReportRequestDto.serializer(), requestDto))
+        }
+        ensureSuccess(response)
+        json.decodeFromString(MonthlyReportResponseDto.serializer(), response.bodyAsText())
     }
 
     private suspend fun requireConfiguredConfig(): HomeServerConfig {
