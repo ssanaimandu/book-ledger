@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import io
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+import qrcode
+import qrcode.image.svg
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -15,13 +19,16 @@ from app.auth import (
     AdminSessionManager,
     SlidingWindowRateLimiter,
     generate_user_token,
+    hash_admin_password,
     hash_token,
 )
 from app.config import USER_ID_RE, Settings
 from app.db import Database
 from app.services.runtime_config import ALLOWED_RUNTIME_KEYS, SECRET_KEYS, RuntimeConfigProvider
+from app.services.webhook import send_webhook
 
 STATIC_HTML = Path(__file__).parent / "static" / "admin.html"
+BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.(json|blbak)$")
 
 
 class LoginRequest(BaseModel):
@@ -37,6 +44,15 @@ class PatchUserRequest(BaseModel):
     isActive: bool
 
 
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str = Field(..., min_length=1, max_length=256)
+    newPassword: str = Field(..., min_length=8, max_length=256)
+
+
+class WebhookTestRequest(BaseModel):
+    url: str | None = None
+
+
 def build_admin_router(
     *,
     cfg: Settings,
@@ -45,9 +61,23 @@ def build_admin_router(
     session_manager: AdminSessionManager,
     rate_limiter: SlidingWindowRateLimiter,
     state: dict[str, Any],
+    notify_event: Callable[[str, str, str], Awaitable[None]] | None = None,
 ) -> APIRouter:
     router = APIRouter()
     env_users = cfg.resolved_user_tokens()
+
+    def _set_admin_cookie(request: Request, response: Response) -> None:
+        token = session_manager.issue_token()
+        is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        response.set_cookie(
+            key=ADMIN_COOKIE_NAME,
+            value=token,
+            max_age=ADMIN_SESSION_TTL_SECONDS,
+            httponly=True,
+            samesite="strict",
+            secure=is_https,
+            path="/",
+        )
 
     def require_admin(
         bl_admin_session: str | None = Cookie(default=None, alias=ADMIN_COOKIE_NAME),
@@ -75,25 +105,22 @@ def build_admin_router(
                 detail="관리자 암호(BOOKLEDGER_ADMIN_PASSWORD)가 설정되지 않았습니다.",
             )
         client_ip = request.client.host if request.client else "unknown"
-        rate_limiter.check(f"admin_login:{client_ip}", limit=5)
+        try:
+            rate_limiter.check(f"admin_login:{client_ip}", limit=5)
+        except HTTPException:
+            if notify_event is not None:
+                await notify_event("login_fail", "관리자 로그인 반복 실패", f"IP: {client_ip} (분당 5회 초과 차단)")
+            raise
 
         if not session_manager.verify_password(body.password):
+            if notify_event is not None:
+                await notify_event("login_fail", "관리자 로그인 실패", f"IP: {client_ip}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="관리자 암호가 올바르지 않습니다.",
             )
 
-        token = session_manager.issue_token()
-        is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-        response.set_cookie(
-            key=ADMIN_COOKIE_NAME,
-            value=token,
-            max_age=ADMIN_SESSION_TTL_SECONDS,
-            httponly=True,
-            samesite="strict",
-            secure=is_https,
-            path="/",
-        )
+        _set_admin_cookie(request, response)
         return {"ok": True}
 
     @router.post("/admin/api/logout")
@@ -117,6 +144,8 @@ def build_admin_router(
             **stats,
         }
 
+    # --- S1: Users & Onboarding QR ---
+
     @router.get("/admin/api/users", dependencies=[Depends(require_admin)])
     async def admin_list_users() -> dict[str, Any]:
         env_list = [
@@ -134,6 +163,31 @@ def build_admin_router(
         ]
         db_list = await db.list_users()
         return {"users": env_list + db_list}
+
+    @router.get("/admin/api/users/{user_id}/qr.svg", dependencies=[Depends(require_admin)])
+    async def admin_user_qr(user_id: str, request: Request) -> Response:
+        token: str | None = env_users.get(user_id)
+        if token is None:
+            for u in await db.list_users():
+                if u["userId"] == user_id:
+                    candidate = u.get("token")
+                    if candidate and not candidate.endswith("..."):
+                        token = candidate
+                    break
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="전체 토큰이 저장된 사용자를 찾을 수 없습니다. 재발급 후 다시 시도해 주세요.",
+            )
+        forwarded_proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        base_url = f"{forwarded_proto}://{host}"
+        payload = "bookledger://setup?" + urlencode({"url": base_url, "token": token, "user": user_id})
+
+        img = qrcode.make(payload, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=2)
+        buf = io.BytesIO()
+        img.save(buf)
+        return Response(content=buf.getvalue(), media_type="image/svg+xml")
 
     @router.post(
         "/admin/api/users",
@@ -207,10 +261,61 @@ def build_admin_router(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="사용자를 찾을 수 없습니다.")
         return {"ok": True, "userId": user_id}
 
+    # --- S2: Backup Snapshot Browser ---
+
+    @router.get("/admin/api/backups", dependencies=[Depends(require_admin)])
+    async def admin_list_backups(userId: str | None = Query(default=None)) -> dict[str, Any]:
+        clean_uid = (userId or "").strip() or None
+        if clean_uid and not USER_ID_RE.match(clean_uid):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="잘못된 userId입니다.")
+        return {"snapshots": await db.list_all_backup_snapshots(clean_uid)}
+
+    @router.get("/admin/api/backups/{user_id}/{filename}/download", dependencies=[Depends(require_admin)])
+    async def admin_download_backup(user_id: str, filename: str) -> FileResponse:
+        if not USER_ID_RE.match(user_id) or not BACKUP_FILENAME_RE.match(filename):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="잘못된 요청 파라미터입니다.")
+        meta = await db.get_backup_snapshot_by_name(user_id, filename)
+        if meta is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="백업 파일을 찾을 수 없습니다.")
+        path = db.resolve_backup_path(user_id, filename)
+        if not path.exists():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="디스크에서 백업 파일을 찾을 수 없습니다.")
+        media_type = "application/octet-stream" if filename.endswith(".blbak") else "application/json"
+        return FileResponse(path, media_type=media_type, filename=filename)
+
+    @router.delete("/admin/api/backups/{user_id}/{filename}", dependencies=[Depends(require_admin)])
+    async def admin_delete_backup(user_id: str, filename: str) -> dict[str, Any]:
+        if not USER_ID_RE.match(user_id) or not BACKUP_FILENAME_RE.match(filename):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="잘못된 요청 파라미터입니다.")
+        deleted = await db.delete_backup_snapshot(user_id, filename)
+        if not deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="백업 파일을 찾을 수 없습니다.")
+        return {"ok": True, "userId": user_id, "filename": filename}
+
+    # --- S3: API Call Logs ---
+
+    @router.get("/admin/api/logs", dependencies=[Depends(require_admin)])
+    async def admin_logs(
+        limit: int = Query(default=100, ge=1, le=300),
+        errorsOnly: bool = Query(default=False),
+        pathPrefix: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        prefix = (pathPrefix or "").strip() or None
+        return {"logs": await db.list_api_logs(limit=limit, errors_only=errorsOnly, path_prefix=prefix)}
+
+    # --- S4: LLM Usage Stats ---
+
+    @router.get("/admin/api/llm-stats", dependencies=[Depends(require_admin)])
+    async def admin_llm_stats(days: int = Query(default=7, ge=1, le=90)) -> dict[str, Any]:
+        return await db.get_llm_usage_stats(days=days)
+
+    # --- S8: Runtime Settings, Admin Password Change & Webhook Test ---
+
     @router.get("/admin/api/settings", dependencies=[Depends(require_admin)])
     async def admin_get_settings() -> dict[str, Any]:
         return {
             "settings": runtime_cfg.to_admin_view(),
+            "passwordOverridden": bool(runtime_cfg.effective.admin_password_hash),
             "envOnlyNotice": "GEMINI_API_KEY, OPENROUTER_API_KEY, TS_AUTHKEY, LITELLM_MASTER_KEY는 보안을 위해 홈서버 .env에서만 관리합니다.",
         }
 
@@ -237,8 +342,12 @@ def build_admin_router(
                     continue
                 text = str(raw_val).strip()
                 if text == "":
-                    # Blank secret input preserves current value
                     continue
+                if key == "webhook_url" and not text.startswith(("https://", "http://")):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="웹훅 URL은 https:// 또는 http:// 로 시작해야 합니다.",
+                    )
                 to_save[key] = text
             elif key in int_bounds:
                 lo, hi = int_bounds[key]
@@ -255,7 +364,7 @@ def build_admin_router(
                         detail=f"'{key}' 값은 {lo}~{hi} 범위여야 합니다.",
                     )
                 to_save[key] = str(num)
-            elif key == "litellm_vision_model":
+            elif key in ("litellm_vision_model", "litellm_report_model"):
                 model = str(raw_val or "").strip()
                 if not re.match(r"^[a-zA-Z0-9._:/-]{1,120}$", model):
                     raise HTTPException(
@@ -263,6 +372,10 @@ def build_admin_router(
                         detail="올바른 모델 별칭 형식이 아닙니다.",
                     )
                 to_save[key] = model
+            elif key == "webhook_events":
+                allowed = {"login_fail", "litellm_error", "backup_done"}
+                raw_events = [e.strip() for e in str(raw_val or "").split(",") if e.strip()]
+                to_save[key] = ",".join(sorted(e for e in raw_events if e in allowed))
 
         if to_save:
             await db.set_runtime_settings(to_save)
@@ -276,6 +389,34 @@ def build_admin_router(
         await db.delete_runtime_setting(key)
         await runtime_cfg.reload()
         return {"ok": True, "settings": runtime_cfg.to_admin_view()}
+
+    @router.post("/admin/api/password", dependencies=[Depends(require_admin)])
+    async def admin_change_password(
+        body: ChangePasswordRequest, request: Request, response: Response
+    ) -> dict[str, Any]:
+        if not session_manager.verify_password(body.currentPassword):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="현재 관리자 암호가 올바르지 않습니다.",
+            )
+        new_hash = hash_admin_password(body.newPassword)
+        await db.set_runtime_settings({"admin_password_hash": new_hash})
+        await runtime_cfg.reload()
+        _set_admin_cookie(request, response)
+        return {"ok": True}
+
+    @router.post("/admin/api/webhook/test", dependencies=[Depends(require_admin)])
+    async def admin_test_webhook(body: WebhookTestRequest) -> dict[str, Any]:
+        target_url = (body.url or "").strip() or runtime_cfg.effective.webhook_url
+        ok, msg = await send_webhook(
+            state["http"],
+            target_url,
+            "웹훅 테스트 알림",
+            "BookLedger 홈서버 알림 연동이 정상적으로 동작합니다.",
+        )
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
+        return {"ok": True, "message": msg}
 
     @router.delete("/admin/api/cache/isbn", dependencies=[Depends(require_admin)])
     async def admin_clear_isbn_cache() -> dict[str, Any]:

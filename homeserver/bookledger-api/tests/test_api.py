@@ -67,6 +67,9 @@ class FakeLookupService:
 
 
 class FakeLiteLLMClient:
+    def __init__(self) -> None:
+        self.report_calls = 0
+
     async def check_health(self) -> str:
         return "reachable"
 
@@ -74,6 +77,19 @@ class FakeLiteLLMClient:
         return (
             {"title": "클린 코드", "author": "로버트 C. 마틴", "publisher": "인사이트"},
             "book-cover-vision",
+        )
+
+    async def generate_monthly_report(self, compact_summary_json: str):
+        self.report_calls += 1
+        return (
+            {
+                "summary": "이번 달 기술서를 중심으로 꾸준히 읽으셨습니다.",
+                "highlights": ["총 584페이지 완독", "연속 7일 독서"],
+                "recommendations": [
+                    {"title": "리팩터링 2판", "author": "마틴 파울러", "reason": "클린 코드 다음 단계로 좋습니다."}
+                ],
+            },
+            "book-report-text",
         )
 
 
@@ -451,6 +467,91 @@ class BookLedgerApiTests(unittest.TestCase):
             cleared = client.delete("/admin/api/cache/isbn")
             self.assertEqual(cleared.status_code, 200)
             self.assertTrue(cleared.json()["ok"])
+
+    def test_s1_s2_s3_s4_s8_and_a5_cached_monthly_report(self) -> None:
+        settings = Settings(
+            api_token="default-tok",
+            admin_password="initial-admin-pw",
+            data_dir=Path(self._tmp.name) / "s_all",
+            max_backup_snapshots=10,
+            max_backup_bytes=60_000,
+            rate_limit_per_min=100,
+            vision_rate_limit_per_min=10,
+        )
+        llm = FakeLiteLLMClient()
+        app = create_app(settings=settings, lookup_service=self.lookup, litellm_client=llm)
+        user_h = {"Authorization": "Bearer default-tok"}
+
+        with TestClient(app) as client:
+            # Login
+            self.assertEqual(client.post("/admin/api/login", json={"password": "initial-admin-pw"}).status_code, 200)
+
+            # S1: QR SVG endpoint
+            qr = client.get("/admin/api/users/default/qr.svg")
+            self.assertEqual(qr.status_code, 200)
+            self.assertIn("image/svg+xml", qr.headers["content-type"])
+            self.assertIn("<svg", qr.text)
+
+            # S2: Upload backup -> browse -> download -> delete
+            up = client.post(
+                "/api/backups?mode=manual",
+                headers={**user_h, "Content-Type": "application/octet-stream", "X-BookLedger-Book-Count": "4"},
+                content=b"BLBK\x01sample-archive",
+            )
+            self.assertEqual(up.status_code, 201)
+            fname = up.json()["filename"]
+            snaps = client.get("/admin/api/backups").json()["snapshots"]
+            self.assertEqual(len(snaps), 1)
+            dl = client.get(f"/admin/api/backups/default/{fname}/download")
+            self.assertEqual(dl.status_code, 200)
+            self.assertEqual(dl.content, b"BLBK\x01sample-archive")
+            self.assertEqual(client.delete(f"/admin/api/backups/default/{fname}").status_code, 200)
+            self.assertEqual(client.get("/admin/api/backups").json()["snapshots"], [])
+
+            # S3: API logs & errorsOnly filter (trigger a 404)
+            client.get("/api/books/isbn/9780000000000", headers=user_h)
+            all_logs = client.get("/admin/api/logs?limit=50").json()["logs"]
+            self.assertTrue(len(all_logs) >= 2)
+            err_logs = client.get("/admin/api/logs?errorsOnly=true").json()["logs"]
+            self.assertTrue(any(l["statusCode"] == 404 for l in err_logs))
+
+            # S4 + A5: Monthly report caches identical payload (only 1 LLM call!)
+            report_req = {
+                "yearMonth": "2026-12",
+                "totalPages": 584,
+                "completedCount": 1,
+                "activeDays": 7,
+                "streakDays": 7,
+                "topCategories": ["기술과학"],
+                "completedBooks": ["클린 코드"],
+                "readingBooks": [],
+            }
+            r1 = client.post("/api/reports/monthly", headers=user_h, json=report_req)
+            self.assertEqual(r1.status_code, 200)
+            self.assertFalse(r1.json()["cached"])
+            self.assertEqual(llm.report_calls, 1)
+
+            r2 = client.post("/api/reports/monthly", headers=user_h, json=report_req)
+            self.assertEqual(r2.status_code, 200)
+            self.assertTrue(r2.json()["cached"])
+            self.assertEqual(llm.report_calls, 1)  # Cache prevented second LLM call!
+
+            stats = client.get("/admin/api/llm-stats?days=7").json()
+            self.assertEqual(stats["totalCalls"], 1)
+            self.assertEqual(stats["byModel"][0]["model"], "book-report-text")
+
+            # S8: Webhook test validation without URL returns 400
+            self.assertEqual(client.post("/admin/api/webhook/test", json={}).status_code, 400)
+
+            # S8: Admin password change invalidates old password
+            chg = client.post(
+                "/admin/api/password",
+                json={"currentPassword": "initial-admin-pw", "newPassword": "new-strong-password-123"},
+            )
+            self.assertEqual(chg.status_code, 200)
+            client.post("/admin/api/logout")
+            self.assertEqual(client.post("/admin/api/login", json={"password": "initial-admin-pw"}).status_code, 401)
+            self.assertEqual(client.post("/admin/api/login", json={"password": "new-strong-password-123"}).status_code, 200)
 
     def test_cover_upload_and_fetch(self) -> None:
         jpg = make_jpeg_bytes()

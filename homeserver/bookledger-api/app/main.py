@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +14,7 @@ import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
 
 from app.admin_routes import build_admin_router
 from app.auth import (
@@ -21,24 +23,43 @@ from app.auth import (
     extract_bearer_token,
     hash_token,
     resolve_optional_user,
-    verify_bearer_token,
 )
 from app.config import Settings
 from app.db import Database
 from app.services.book_lookup import BookLookupService, normalize_isbn13
 from app.services.litellm_client import LiteLLMClient
 from app.services.runtime_config import RuntimeConfigProvider
+from app.services.webhook import send_webhook
 
 KST = timezone(timedelta(hours=9))
 BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.(json|blbak)$")
 COVER_KEY_RE = re.compile(r"^[a-zA-Z0-9_-]{4,80}$")
+YEAR_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 ENCRYPTED_BACKUP_MAGIC = b"BLBK"
+STATUS_CODE_RE = re.compile(r"HTTP\s+(\d{3})")
 
 FORMAT_TO_MEDIA_TYPE = {
     "JPEG": ("image/jpeg", ".jpg"),
     "PNG": ("image/png", ".png"),
     "WEBP": ("image/webp", ".webp"),
 }
+
+
+class MonthlyReportRequest(BaseModel):
+    yearMonth: str = Field(..., min_length=7, max_length=7)
+    totalPages: int = Field(0, ge=0)
+    completedCount: int = Field(0, ge=0)
+    activeDays: int = Field(0, ge=0)
+    streakDays: int = Field(0, ge=0)
+    topCategories: list[str] = Field(default_factory=list, max_length=5)
+    completedBooks: list[str] = Field(default_factory=list, max_length=15)
+    readingBooks: list[str] = Field(default_factory=list, max_length=10)
+    forceRefresh: bool = False
+
+
+def _extract_http_code(error: Exception) -> int | None:
+    match = STATUS_CODE_RE.search(str(error))
+    return int(match.group(1)) if match else None
 
 
 def _validate_image_bytes(raw: bytes, max_bytes: int) -> tuple[str, str]:
@@ -73,7 +94,10 @@ def create_app(
     cfg = settings or Settings.from_env()
     db = Database(cfg.db_path, cfg.backups_dir, cfg.covers_dir)
     runtime_cfg = RuntimeConfigProvider(cfg, db)
-    session_manager = AdminSessionManager(cfg.admin_password)
+    session_manager = AdminSessionManager(
+        cfg.admin_password,
+        password_hash_provider=lambda: runtime_cfg.effective.admin_password_hash,
+    )
     rate_limiter = SlidingWindowRateLimiter(window_seconds=60.0)
     env_user_tokens = cfg.resolved_user_tokens()
 
@@ -82,6 +106,11 @@ def create_app(
         "lookup": lookup_service,
         "litellm": litellm_client,
     }
+
+    async def notify_event(event_name: str, title: str, message: str) -> None:
+        eff = runtime_cfg.effective
+        if eff.webhook_url and event_name in eff.webhook_events:
+            await send_webhook(state["http"], eff.webhook_url, title, message)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -104,7 +133,9 @@ def create_app(
                 base_url=cfg.litellm_base_url,
                 master_key=cfg.litellm_master_key,
                 vision_model=cfg.litellm_vision_model,
+                report_model=cfg.litellm_report_model,
                 vision_model_provider=lambda: runtime_cfg.effective.litellm_vision_model,
+                report_model_provider=lambda: runtime_cfg.effective.litellm_report_model,
             )
         try:
             yield
@@ -114,25 +145,51 @@ def create_app(
 
     app = FastAPI(title="BookLedger HomeServer API", version=cfg.app_version, lifespan=lifespan)
 
+    @app.middleware("http")
+    async def log_requests(request: Request, call_next):
+        start = time.monotonic()
+        path = request.url.path
+        client_ip = request.client.host if request.client else None
+        response = await call_next(request)
+        duration_ms = int((time.monotonic() - start) * 1000)
+
+        should_log = (
+            (path.startswith("/api/") and not (path == "/api/health" and client_ip in ("127.0.0.1", "::1")))
+            or path == "/admin/api/login"
+        )
+        if should_log and db._conn is not None:
+            try:
+                user_id = getattr(request.state, "user_id", None)
+                detail = getattr(request.state, "log_detail", None)
+                await db.insert_api_log(
+                    user_id=user_id,
+                    method=request.method,
+                    path=path,
+                    status_code=response.status_code,
+                    duration_ms=duration_ms,
+                    client_ip=client_ip,
+                    detail=detail,
+                )
+            except Exception:
+                pass
+        return response
+
     async def resolve_authenticated_user(authorization: str | None) -> str | None:
         provided = extract_bearer_token(authorization)
         if not provided:
             return None
-        # Check DB users first (supports instant create/disable/rotate)
         db_user = await db.get_user_by_token_hash(hash_token(provided))
         if db_user is not None:
             if not db_user["isActive"]:
                 return None
             await db.touch_user_last_used(db_user["userId"])
             return str(db_user["userId"])
-        # Fallback to static .env tokens
         ok, env_uid = resolve_optional_user(authorization, env_user_tokens)
         return env_uid if ok else None
 
-    async def require_auth(authorization: str | None = Header(default=None)) -> str:
+    async def require_auth(request: Request, authorization: str | None = Header(default=None)) -> str:
         provided = extract_bearer_token(authorization)
         if not provided:
-            # Delegate consistent 503/401 behavior
             if not env_user_tokens and not (await db.list_users()):
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -150,6 +207,7 @@ def create_app(
                 detail="Invalid or disabled API token.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        request.state.user_id = user_id
         rate_limiter.check(f"general:{user_id}", runtime_cfg.effective.rate_limit_per_min)
         return user_id
 
@@ -165,17 +223,19 @@ def create_app(
             session_manager=session_manager,
             rate_limiter=rate_limiter,
             state=state,
+            notify_event=notify_event,
         )
     )
 
     @app.get("/api/health")
-    async def health(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    async def health(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
         litellm_status = await state["litellm"].check_health()
         authenticated: bool | None = None
         user_id: str | None = None
         if authorization:
             user_id = await resolve_authenticated_user(authorization)
             authenticated = user_id is not None
+            request.state.user_id = user_id
         return {
             "status": "ok",
             "version": cfg.app_version,
@@ -187,7 +247,7 @@ def create_app(
         }
 
     @app.get("/api/books/isbn/{isbn}", dependencies=[Depends(require_auth)])
-    async def get_book_by_isbn(isbn: str) -> dict[str, Any]:
+    async def get_book_by_isbn(request: Request, isbn: str) -> dict[str, Any]:
         isbn13 = normalize_isbn13(isbn)
         if not isbn13:
             raise HTTPException(
@@ -195,6 +255,7 @@ def create_app(
                 detail="Invalid ISBN. Provide a 10- or 13-digit ISBN.",
             )
         book, cache_hit = await state["lookup"].find_by_isbn(isbn13)
+        request.state.log_detail = "cache hit" if cache_hit else "cache miss"
         if book is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -211,17 +272,43 @@ def create_app(
         items = await state["lookup"].search_by_query(q, author=author, limit=limit)
         return {"query": q, "author": author, "items": items}
 
-    @app.post(
-        "/api/books/recognize-cover",
-        dependencies=[Depends(require_auth), Depends(require_vision_rate_limit)],
-    )
-    async def recognize_cover(image: UploadFile = File(...)) -> dict[str, Any]:
-        max_upload = runtime_cfg.effective.max_upload_bytes
-        raw = await image.read(max_upload + 1)
-        mime_type, _ = _validate_image_bytes(raw, max_upload)
+    @app.post("/api/books/recognize-cover")
+    async def recognize_cover(
+        request: Request,
+        image: UploadFile = File(...),
+        user_id: str = Depends(require_vision_rate_limit),
+    ) -> dict[str, Any]:
+        eff = runtime_cfg.effective
+        raw = await image.read(eff.max_upload_bytes + 1)
+        mime_type, _ = _validate_image_bytes(raw, eff.max_upload_bytes)
+        t0 = time.monotonic()
         try:
             extracted, model_used = await state["litellm"].extract_book_query(raw, mime_type=mime_type)
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            await db.insert_llm_usage(
+                user_id=user_id,
+                task_type="cover_vision",
+                requested_model=eff.litellm_vision_model,
+                actual_model=model_used,
+                success=True,
+                status_code=200,
+                duration_ms=duration_ms,
+            )
+            request.state.log_detail = model_used
         except Exception as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            code = _extract_http_code(exc)
+            await db.insert_llm_usage(
+                user_id=user_id,
+                task_type="cover_vision",
+                requested_model=eff.litellm_vision_model,
+                actual_model=None,
+                success=False,
+                status_code=code,
+                duration_ms=duration_ms,
+                error_text=str(exc),
+            )
+            await notify_event("litellm_error", "LiteLLM 표지 인식 오류", f"사용자: {user_id}\n오류: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Cover recognition failed: {exc}",
@@ -236,6 +323,92 @@ def create_app(
             "extractedQuery": extracted,
             "modelUsed": model_used,
             "candidates": candidates,
+        }
+
+    @app.post("/api/reports/monthly")
+    async def generate_monthly_report(
+        request: Request,
+        body: MonthlyReportRequest,
+        user_id: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        if not YEAR_MONTH_RE.match(body.yearMonth):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="yearMonth must be YYYY-MM.")
+
+        # Compact canonical JSON to minimize LLM input tokens
+        compact = {
+            "ym": body.yearMonth,
+            "pages": body.totalPages,
+            "done": body.completedCount,
+            "days": body.activeDays,
+            "streak": body.streakDays,
+            "cats": [c.strip()[:20] for c in body.topCategories if c.strip()][:5],
+            "completed": [t.strip()[:40] for t in body.completedBooks if t.strip()][:15],
+            "reading": [t.strip()[:40] for t in body.readingBooks if t.strip()][:10],
+        }
+        compact_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        input_hash = hashlib.sha256(compact_json.encode("utf-8")).hexdigest()
+
+        if not body.forceRefresh:
+            cached = await db.get_monthly_report(user_id, body.yearMonth, input_hash)
+            if cached is not None:
+                request.state.log_detail = "report cache hit"
+                return {
+                    "yearMonth": body.yearMonth,
+                    "cached": True,
+                    "modelUsed": cached["modelUsed"],
+                    "generatedAt": cached["createdAt"],
+                    **cached["report"],
+                }
+
+        # Limit uncached LLM report calls to 5 per hour per user
+        rate_limiter.check(f"report:{user_id}", limit=5, window_seconds=3600.0)
+        eff = runtime_cfg.effective
+        t0 = time.monotonic()
+        try:
+            report, model_used = await state["litellm"].generate_monthly_report(compact_json)
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            await db.insert_llm_usage(
+                user_id=user_id,
+                task_type="monthly_report",
+                requested_model=eff.litellm_report_model,
+                actual_model=model_used,
+                success=True,
+                status_code=200,
+                duration_ms=duration_ms,
+            )
+            request.state.log_detail = model_used
+        except Exception as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            code = _extract_http_code(exc)
+            await db.insert_llm_usage(
+                user_id=user_id,
+                task_type="monthly_report",
+                requested_model=eff.litellm_report_model,
+                actual_model=None,
+                success=False,
+                status_code=code,
+                duration_ms=duration_ms,
+                error_text=str(exc),
+            )
+            await notify_event("litellm_error", "LiteLLM 리포트 생성 오류", f"사용자: {user_id}\n오류: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Monthly report generation failed: {exc}",
+            ) from exc
+
+        generated_at = await db.upsert_monthly_report(
+            user_id=user_id,
+            year_month=body.yearMonth,
+            input_hash=input_hash,
+            report=report,
+            model_used=model_used,
+        )
+        return {
+            "yearMonth": body.yearMonth,
+            "cached": False,
+            "modelUsed": model_used,
+            "generatedAt": generated_at,
+            **report,
         }
 
     @app.post("/api/backups", status_code=status.HTTP_201_CREATED)
@@ -314,6 +487,12 @@ def create_app(
             size_bytes=len(raw),
             sha256=digest,
             max_snapshots=eff.max_backup_snapshots,
+        )
+        request.state.log_detail = f"{book_count}권 ({ext})"
+        await notify_event(
+            "backup_done",
+            "백업 완료",
+            f"사용자: {user_id} · 도서 {book_count}권 · {len(raw)} bytes ({filename})",
         )
         return meta
 

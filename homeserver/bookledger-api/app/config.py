@@ -34,6 +34,7 @@ class Settings:
     litellm_base_url: str = "http://127.0.0.1:4000/v1"
     litellm_master_key: str = ""
     litellm_vision_model: str = "book-cover-vision"
+    litellm_report_model: str = "book-report-text"
     nl_api_key: str = ""
     google_books_api_key: str = ""
     data_dir: Path = Path("/app/data")
@@ -73,6 +74,7 @@ class Settings:
             litellm_base_url=os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1").rstrip("/"),
             litellm_master_key=os.getenv("LITELLM_MASTER_KEY", "").strip(),
             litellm_vision_model=os.getenv("LITELLM_VISION_MODEL", "book-cover-vision").strip() or "book-cover-vision",
+            litellm_report_model=os.getenv("LITELLM_REPORT_MODEL", "book-report-text").strip() or "book-report-text",
             nl_api_key=os.getenv("NL_API_KEY", "").strip(),
             google_books_api_key=os.getenv("GOOGLE_BOOKS_API_KEY", "").strip(),
             data_dir=Path(os.getenv("DATA_DIR", "/app/data")),

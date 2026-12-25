@@ -10,14 +10,19 @@ ALLOWED_RUNTIME_KEYS = (
     "nl_api_key",
     "google_books_api_key",
     "litellm_vision_model",
+    "litellm_report_model",
     "max_backup_snapshots",
     "max_backup_bytes",
     "max_upload_bytes",
     "rate_limit_per_min",
     "vision_rate_limit_per_min",
+    "webhook_url",
+    "webhook_events",
 )
 
-SECRET_KEYS = {"nl_api_key", "google_books_api_key"}
+INTERNAL_KEYS = {"admin_password_hash"}
+SECRET_KEYS = {"nl_api_key", "google_books_api_key", "webhook_url"}
+DEFAULT_WEBHOOK_EVENTS = "login_fail,litellm_error,backup_done"
 
 
 @dataclass(frozen=True)
@@ -25,11 +30,15 @@ class EffectiveRuntimeConfig:
     nl_api_key: str
     google_books_api_key: str
     litellm_vision_model: str
+    litellm_report_model: str
     max_backup_snapshots: int
     max_backup_bytes: int
     max_upload_bytes: int
     rate_limit_per_min: int
     vision_rate_limit_per_min: int
+    webhook_url: str
+    webhook_events: set[str]
+    admin_password_hash: str
 
 
 class RuntimeConfigProvider:
@@ -58,16 +67,23 @@ class RuntimeConfigProvider:
     @property
     def effective(self) -> EffectiveRuntimeConfig:
         s = self._settings
+        raw_events = self._str("webhook_events", DEFAULT_WEBHOOK_EVENTS)
+        events = {e.strip() for e in raw_events.split(",") if e.strip()}
         return EffectiveRuntimeConfig(
             nl_api_key=self._str("nl_api_key", s.nl_api_key).strip(),
             google_books_api_key=self._str("google_books_api_key", s.google_books_api_key).strip(),
             litellm_vision_model=self._str("litellm_vision_model", s.litellm_vision_model).strip()
             or s.litellm_vision_model,
+            litellm_report_model=self._str("litellm_report_model", s.litellm_report_model).strip()
+            or s.litellm_report_model,
             max_backup_snapshots=self._int("max_backup_snapshots", s.max_backup_snapshots, 1),
             max_backup_bytes=self._int("max_backup_bytes", s.max_backup_bytes, 1024),
             max_upload_bytes=self._int("max_upload_bytes", s.max_upload_bytes, 1024),
             rate_limit_per_min=self._int("rate_limit_per_min", s.rate_limit_per_min, 1),
             vision_rate_limit_per_min=self._int("vision_rate_limit_per_min", s.vision_rate_limit_per_min, 1),
+            webhook_url=self._str("webhook_url", "").strip(),
+            webhook_events=events,
+            admin_password_hash=self._str("admin_password_hash", "").strip(),
         )
 
     def _override_flag(self, key: str) -> bool:
@@ -93,6 +109,11 @@ class RuntimeConfigProvider:
                 "default": self._settings.litellm_vision_model,
                 "overridden": self._override_flag("litellm_vision_model"),
             },
+            "litellm_report_model": {
+                "value": eff.litellm_report_model,
+                "default": self._settings.litellm_report_model,
+                "overridden": self._override_flag("litellm_report_model"),
+            },
             "max_backup_snapshots": {
                 "value": eff.max_backup_snapshots,
                 "default": self._settings.max_backup_snapshots,
@@ -117,6 +138,17 @@ class RuntimeConfigProvider:
                 "value": eff.vision_rate_limit_per_min,
                 "default": self._settings.vision_rate_limit_per_min,
                 "overridden": self._override_flag("vision_rate_limit_per_min"),
+            },
+            "webhook_url": {
+                "configured": bool(eff.webhook_url),
+                "preview": _mask_secret(eff.webhook_url),
+                "overridden": self._override_flag("webhook_url"),
+                "isSecret": True,
+            },
+            "webhook_events": {
+                "value": ",".join(sorted(eff.webhook_events)),
+                "default": DEFAULT_WEBHOOK_EVENTS,
+                "overridden": self._override_flag("webhook_events"),
             },
         }
 

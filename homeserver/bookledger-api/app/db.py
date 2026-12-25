@@ -75,6 +75,41 @@ class Database:
                 value TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS api_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT,
+                method TEXT NOT NULL,
+                path TEXT NOT NULL,
+                status_code INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                client_ip TEXT,
+                detail TEXT,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS llm_usage_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT,
+                task_type TEXT NOT NULL,
+                requested_model TEXT NOT NULL,
+                actual_model TEXT,
+                success INTEGER NOT NULL,
+                status_code INTEGER,
+                duration_ms INTEGER NOT NULL,
+                error_text TEXT,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS monthly_reports (
+                user_id TEXT NOT NULL,
+                year_month TEXT NOT NULL,
+                input_hash TEXT NOT NULL,
+                report_json TEXT NOT NULL,
+                model_used TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY(user_id, year_month)
+            );
             """
         )
         await self._migrate_user_id_columns(conn)
@@ -530,3 +565,245 @@ class Database:
         cur = await self.conn.execute("DELETE FROM isbn_cache")
         await self.conn.commit()
         return cur.rowcount
+
+    # --- S2: Admin backup browser ---
+
+    async def list_all_backup_snapshots(self, user_id: str | None = None) -> list[dict[str, Any]]:
+        if user_id:
+            return await self.list_backup_snapshots(user_id)
+        async with self.conn.execute(
+            """
+            SELECT user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, created_at
+            FROM backup_snapshots
+            ORDER BY created_at DESC, id DESC
+            LIMIT 200
+            """
+        ) as cur:
+            rows = await cur.fetchall()
+        return [self._row_to_snapshot(row) for row in rows]
+
+    async def delete_backup_snapshot(self, user_id: str, filename: str) -> bool:
+        cur = await self.conn.execute(
+            "DELETE FROM backup_snapshots WHERE user_id = ? AND filename = ?",
+            (user_id, filename),
+        )
+        await self.conn.commit()
+        path = self.resolve_backup_path(user_id, filename)
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return cur.rowcount > 0
+
+    # --- S3: API request logs ---
+
+    async def insert_api_log(
+        self,
+        *,
+        user_id: str | None,
+        method: str,
+        path: str,
+        status_code: int,
+        duration_ms: int,
+        client_ip: str | None,
+        detail: str | None = None,
+        max_rows: int = 500,
+    ) -> None:
+        now = int(time.time())
+        await self.conn.execute(
+            """
+            INSERT INTO api_logs (user_id, method, path, status_code, duration_ms, client_ip, detail, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, method, path, status_code, duration_ms, client_ip, detail, now),
+        )
+        await self.conn.execute(
+            "DELETE FROM api_logs WHERE id NOT IN (SELECT id FROM api_logs ORDER BY id DESC LIMIT ?)",
+            (max_rows,),
+        )
+        await self.conn.commit()
+
+    async def list_api_logs(
+        self,
+        limit: int = 100,
+        errors_only: bool = False,
+        path_prefix: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if errors_only:
+            clauses.append("status_code >= 400")
+        if path_prefix:
+            clauses.append("path LIKE ?")
+            params.append(f"{path_prefix}%")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(300, limit)))
+        async with self.conn.execute(
+            f"""
+            SELECT id, user_id, method, path, status_code, duration_ms, client_ip, detail, created_at
+            FROM api_logs
+            {where}
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "userId": r["user_id"],
+                "method": r["method"],
+                "path": r["path"],
+                "statusCode": int(r["status_code"]),
+                "durationMs": int(r["duration_ms"]),
+                "clientIp": r["client_ip"],
+                "detail": r["detail"],
+                "createdAt": int(r["created_at"]),
+            }
+            for r in rows
+        ]
+
+    # --- S4: LLM usage stats ---
+
+    async def insert_llm_usage(
+        self,
+        *,
+        user_id: str | None,
+        task_type: str,
+        requested_model: str,
+        actual_model: str | None,
+        success: bool,
+        status_code: int | None,
+        duration_ms: int,
+        error_text: str | None = None,
+        max_rows: int = 1000,
+    ) -> None:
+        now = int(time.time())
+        await self.conn.execute(
+            """
+            INSERT INTO llm_usage_logs
+                (user_id, task_type, requested_model, actual_model, success, status_code, duration_ms, error_text, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                task_type,
+                requested_model,
+                actual_model,
+                1 if success else 0,
+                status_code,
+                duration_ms,
+                (error_text or "")[:240] or None,
+                now,
+            ),
+        )
+        await self.conn.execute(
+            "DELETE FROM llm_usage_logs WHERE id NOT IN (SELECT id FROM llm_usage_logs ORDER BY id DESC LIMIT ?)",
+            (max_rows,),
+        )
+        await self.conn.commit()
+
+    async def get_llm_usage_stats(self, days: int = 7) -> dict[str, Any]:
+        since = int(time.time()) - max(1, min(90, days)) * 86400
+        async with self.conn.execute(
+            """
+            SELECT
+                COALESCE(actual_model, requested_model) AS model,
+                COUNT(*) AS total,
+                SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) AS ok_count,
+                SUM(CASE WHEN status_code = 429 THEN 1 ELSE 0 END) AS rate_limit_count,
+                AVG(duration_ms) AS avg_ms
+            FROM llm_usage_logs
+            WHERE created_at >= ?
+            GROUP BY model
+            ORDER BY total DESC
+            """,
+            (since,),
+        ) as cur:
+            model_rows = await cur.fetchall()
+        async with self.conn.execute(
+            """
+            SELECT user_id, task_type, requested_model, actual_model, success, status_code, duration_ms, error_text, created_at
+            FROM llm_usage_logs
+            WHERE created_at >= ?
+            ORDER BY id DESC
+            LIMIT 25
+            """,
+            (since,),
+        ) as cur:
+            recent_rows = await cur.fetchall()
+        total_calls = sum(int(r["total"]) for r in model_rows)
+        return {
+            "days": days,
+            "totalCalls": total_calls,
+            "byModel": [
+                {
+                    "model": r["model"],
+                    "total": int(r["total"]),
+                    "successCount": int(r["ok_count"] or 0),
+                    "rateLimitCount": int(r["rate_limit_count"] or 0),
+                    "avgMs": int(round(r["avg_ms"] or 0)),
+                }
+                for r in model_rows
+            ],
+            "recent": [
+                {
+                    "userId": r["user_id"],
+                    "taskType": r["task_type"],
+                    "requestedModel": r["requested_model"],
+                    "actualModel": r["actual_model"],
+                    "success": bool(r["success"]),
+                    "statusCode": r["status_code"],
+                    "durationMs": int(r["duration_ms"]),
+                    "errorText": r["error_text"],
+                    "createdAt": int(r["created_at"]),
+                }
+                for r in recent_rows
+            ],
+        }
+
+    # --- A5: Cached monthly AI reports ---
+
+    async def get_monthly_report(
+        self, user_id: str, year_month: str, input_hash: str
+    ) -> dict[str, Any] | None:
+        async with self.conn.execute(
+            """
+            SELECT report_json, model_used, created_at
+            FROM monthly_reports
+            WHERE user_id = ? AND year_month = ? AND input_hash = ?
+            """,
+            (user_id, year_month, input_hash),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "report": json.loads(row["report_json"]),
+            "modelUsed": row["model_used"],
+            "createdAt": int(row["created_at"]),
+        }
+
+    async def upsert_monthly_report(
+        self,
+        *,
+        user_id: str,
+        year_month: str,
+        input_hash: str,
+        report: dict[str, Any],
+        model_used: str,
+    ) -> int:
+        now = int(time.time())
+        await self.conn.execute(
+            """
+            INSERT INTO monthly_reports (user_id, year_month, input_hash, report_json, model_used, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, year_month) DO UPDATE SET
+                input_hash = excluded.input_hash,
+                report_json = excluded.report_json,
+                model_used = excluded.model_used,
+                created_at = excluded.created_at
+            """,
+            (user_id, year_month, input_hash, json.dumps(report, ensure_ascii=False), model_used, now),
+        )
+        await self.conn.commit()
+        return now

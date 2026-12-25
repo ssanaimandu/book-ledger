@@ -6,100 +6,68 @@
   <title>BookLedger 홈서버 관리</title>
   <style>
     :root {
-      --bg: #f5f7fb;
-      --card: #ffffff;
-      --text: #1b2430;
-      --muted: #64748b;
-      --border: #e2e8f0;
-      --primary: #2563eb;
-      --primary-hover: #1d4ed8;
-      --danger: #dc2626;
-      --ok: #16a34a;
-      --warn: #d97706;
+      --bg: #f5f7fb; --card: #ffffff; --text: #1b2430; --muted: #64748b;
+      --border: #e2e8f0; --primary: #2563eb; --primary-hover: #1d4ed8;
+      --danger: #dc2626; --ok: #16a34a; --warn: #d97706;
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.45;
     }
-    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 60px; }
-    header {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 18px; gap: 12px; flex-wrap: wrap;
-    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 64px; }
+    header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; flex-wrap: wrap; }
     h1 { margin: 0; font-size: 22px; }
-    h2 { margin: 0 0 12px; font-size: 16px; }
+    h2 { margin: 0 0 10px; font-size: 16px; }
     .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
-    .card {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 18px; margin-bottom: 16px;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-    }
-    .grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 12px; margin-bottom: 14px;
-    }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+    .tab { background: #fff; color: var(--text); border: 1px solid var(--border); padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
     .stat { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
     .stat .label { font-size: 12px; color: var(--muted); }
     .stat .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
-    .badge {
-      display: inline-block; font-size: 11px; font-weight: 600;
-      padding: 2px 8px; border-radius: 999px; background: #e2e8f0; color: #334155;
-    }
+    .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #e2e8f0; color: #334155; }
     .badge.ok { background: #dcfce7; color: #166534; }
     .badge.err { background: #fee2e2; color: #991b1b; }
+    .badge.warn { background: #fef3c7; color: #92400e; }
     .badge.env { background: #dbeafe; color: #1e40af; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
     .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 170px; }
     label { font-size: 12px; color: var(--muted); font-weight: 600; }
-    input[type="text"], input[type="password"], input[type="number"] {
-      padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+    input[type="text"], input[type="password"], input[type="number"], select {
+      padding: 8px 11px; border: 1px solid var(--border); border-radius: 8px;
       font-size: 14px; background: #fff; color: var(--text); width: 100%;
     }
-    button {
-      padding: 9px 14px; border: 1px solid transparent; border-radius: 8px;
-      font-size: 13px; font-weight: 600; cursor: pointer;
-      background: var(--primary); color: #fff;
-    }
+    button { padding: 8px 14px; border: 1px solid transparent; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; background: var(--primary); color: #fff; }
     button:hover { background: var(--primary-hover); }
     button.ghost { background: #fff; color: var(--text); border-color: var(--border); }
     button.ghost:hover { background: #f1f5f9; }
     button.danger { background: var(--danger); }
-    button.sm { padding: 5px 10px; font-size: 12px; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.sm { padding: 4px 9px; font-size: 12px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th, td { text-align: left; padding: 8px 7px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     th { font-size: 12px; color: var(--muted); font-weight: 600; }
     .table-wrap { overflow-x: auto; }
-    .toast {
-      position: fixed; right: 16px; bottom: 16px; background: #0f172a; color: #fff;
-      padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 50;
-    }
-    .modal-bg {
-      position: fixed; inset: 0; background: rgba(15,23,42,0.45);
-      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 40;
-    }
-    .modal {
-      background: #fff; border-radius: 12px; max-width: 520px; width: 100%; padding: 20px;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.2);
-    }
-    .token-box {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
-      background: #f1f5f9; padding: 10px 12px; border-radius: 8px; word-break: break-all;
-      border: 1px solid var(--border); margin: 10px 0;
-    }
-    .note {
-      font-size: 12px; color: var(--muted); background: #f8fafc;
-      border-left: 3px solid var(--primary); padding: 8px 12px; border-radius: 4px; margin-top: 10px;
-    }
+    .bar-bg { background: #e2e8f0; border-radius: 999px; height: 10px; width: 100%; overflow: hidden; }
+    .bar-fill { background: var(--primary); height: 100%; border-radius: 999px; }
+    .toast { position: fixed; right: 16px; bottom: 16px; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 50; }
+    .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 40; }
+    .modal { background: #fff; border-radius: 12px; max-width: 520px; width: 100%; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.2); }
+    .token-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f1f5f9; padding: 10px 12px; border-radius: 8px; word-break: break-all; border: 1px solid var(--border); margin: 10px 0; }
+    .qr-box { display: flex; justify-content: center; margin: 10px 0; background: #fff; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+    .qr-box img { width: 220px; height: 220px; }
+    .note { font-size: 12px; color: var(--muted); background: #f8fafc; border-left: 3px solid var(--primary); padding: 8px 12px; border-radius: 4px; margin-top: 10px; }
     .err-text { color: var(--danger); font-size: 13px; margin-top: 8px; }
     .hidden { display: none !important; }
     .login-box { max-width: 380px; margin: 80px auto; }
     .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .chk-row { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+    .chk-row label { display: flex; gap: 5px; align-items: center; color: var(--text); font-weight: 500; cursor: pointer; }
+    code.tok { font-size: 12px; word-break: break-all; background: #f1f5f9; padding: 2px 6px; border-radius: 4px; }
   </style>
 </head>
 <body>
@@ -129,64 +97,158 @@
         </div>
       </header>
 
-      <section class="card">
-        <h2>상태 요약</h2>
-        <div class="grid" id="statsGrid"></div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>사용자 ID</th><th>백업 수</th><th>총 용량</th><th>최근 백업</th></tr>
-            </thead>
-            <tbody id="backupSummaryBody"></tbody>
-          </table>
-        </div>
-        <div style="margin-top:12px;">
-          <button class="ghost sm" id="clearCacheBtn">ISBN 캐시 비우기</button>
-        </div>
-      </section>
+      <nav class="tabs" id="tabNav">
+        <button class="tab active" data-tab="overview">대시보드 · 가족 토큰</button>
+        <button class="tab" data-tab="backups">백업 관리</button>
+        <button class="tab" data-tab="logs">API 로그</button>
+        <button class="tab" data-tab="llm">LLM 통계</button>
+        <button class="tab" data-tab="settings">설정 · 보안/알림</button>
+      </nav>
 
-      <section class="card">
-        <h2>가족 개인별 토큰 관리</h2>
-        <p class="sub" style="margin-bottom:12px;">토큰별로 백업/표지 폴더가 완전히 분리됩니다. 도서 검색 캐시와 AI 모델은 함께 공유됩니다.</p>
-        <form id="createUserForm" class="row" style="margin-bottom:16px;">
-          <div class="field">
-            <label for="newUserId">사용자 ID (영문/숫자/_/-)</label>
-            <input id="newUserId" type="text" placeholder="예: wife" pattern="[A-Za-z0-9_-]{1,32}" required />
+      <!-- Tab 1: Overview & Users (S1) -->
+      <div class="tab-panel" id="panel-overview">
+        <section class="card">
+          <h2>상태 요약</h2>
+          <div class="grid" id="statsGrid"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>사용자 ID</th><th>백업 수</th><th>총 용량</th><th>최근 백업</th></tr></thead>
+              <tbody id="backupSummaryBody"></tbody>
+            </table>
           </div>
-          <div class="field">
-            <label for="newUserName">표시 이름</label>
-            <input id="newUserName" type="text" placeholder="예: 아내" maxlength="60" required />
+          <div style="margin-top:12px;">
+            <button class="ghost sm" id="clearCacheBtn">ISBN 캐시 비우기</button>
           </div>
-          <button type="submit">가족 토큰 발급</button>
-        </form>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>ID</th><th>이름</th><th>구분</th><th>토큰</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr>
-            </thead>
-            <tbody id="usersBody"></tbody>
-          </table>
-        </div>
-      </section>
+        </section>
 
-      <section class="card">
-        <h2>런타임 환경 설정</h2>
-        <p class="sub" style="margin-bottom:12px;">저장 즉시 적용됩니다 (컨테이너 재시작 불필요). 비밀키는 빈칸으로 두면 기존 값을 유지합니다.</p>
-        <form id="settingsForm">
-          <div class="settings-grid" id="settingsGrid"></div>
-          <div style="margin-top:14px;">
-            <button type="submit">설정 저장</button>
+        <section class="card">
+          <h2>가족 개인별 토큰 관리 &amp; 온보딩 QR</h2>
+          <p class="sub" style="margin-bottom:12px;">토큰별로 백업/표지 폴더가 분리됩니다. QR 버튼으로 가족 앱(설정 → 홈서버 연동 → QR 스캔)에 바로 등록할 수 있습니다.</p>
+          <form id="createUserForm" class="row" style="margin-bottom:16px;">
+            <div class="field">
+              <label for="newUserId">사용자 ID (영문/숫자/_/-)</label>
+              <input id="newUserId" type="text" placeholder="예: wife" pattern="[A-Za-z0-9_-]{1,32}" required />
+            </div>
+            <div class="field">
+              <label for="newUserName">표시 이름</label>
+              <input id="newUserName" type="text" placeholder="예: 아내" maxlength="60" required />
+            </div>
+            <button type="submit">가족 토큰 발급</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>이름</th><th>구분</th><th>토큰</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr></thead>
+              <tbody id="usersBody"></tbody>
+            </table>
           </div>
-        </form>
-        <div class="note" id="envOnlyNotice"></div>
-      </section>
+        </section>
+      </div>
+
+      <!-- Tab 2: Backups (S2) -->
+      <div class="tab-panel hidden" id="panel-backups">
+        <section class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+            <h2 style="margin:0;">백업 스냅샷 브라우저</h2>
+            <div class="actions">
+              <select id="backupUserFilter" style="width:180px;"><option value="">전체 사용자</option></select>
+              <button class="ghost sm" id="reloadBackupsBtn">새로고침</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>파일명</th><th>사용자</th><th>방식</th><th>도서 수</th><th>용량</th><th>생성 시각</th><th>작업</th></tr></thead>
+              <tbody id="backupsTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 3: API Logs (S3) -->
+      <div class="tab-panel hidden" id="panel-logs">
+        <section class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+            <h2 style="margin:0;">실시간 API 호출 로그 (최근 100건)</h2>
+            <button class="ghost sm" id="reloadLogsBtn">새로고침</button>
+          </div>
+          <div class="chips" id="logFilters">
+            <button class="tab active" data-filter="all">전체</button>
+            <button class="tab" data-filter="errors">오류만 (4xx/5xx)</button>
+            <button class="tab" data-filter="cover">표지 인식</button>
+            <button class="tab" data-filter="backup">백업</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>시각</th><th>사용자</th><th>요청</th><th>상태</th><th>응답시간</th><th>비고</th><th>IP</th></tr></thead>
+              <tbody id="logsTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 4: LLM Stats (S4) -->
+      <div class="tab-panel hidden" id="panel-llm">
+        <section class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+            <h2 style="margin:0;">LLM 모델 사용량 &amp; 폴백 통계</h2>
+            <select id="llmDaysSelect" style="width:140px;">
+              <option value="1">최근 24시간</option>
+              <option value="7" selected>최근 7일</option>
+              <option value="30">최근 30일</option>
+            </select>
+          </div>
+          <div id="llmBars"></div>
+          <h2 style="margin-top:18px;">최근 호출 내역</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>시각</th><th>사용자</th><th>작업</th><th>모델</th><th>결과</th><th>소요</th><th>오류</th></tr></thead>
+              <tbody id="llmRecentBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 5: Settings, Admin Password & Webhook (S8) -->
+      <div class="tab-panel hidden" id="panel-settings">
+        <section class="card">
+          <h2>런타임 환경 설정 &amp; 알림 웹훅</h2>
+          <p class="sub" style="margin-bottom:12px;">저장 즉시 적용됩니다 (재시작 불필요). 비밀키는 빈칸으로 두면 기존 값을 유지합니다.</p>
+          <form id="settingsForm">
+            <div class="settings-grid" id="settingsGrid"></div>
+            <div style="margin-top:12px;">
+              <label>웹훅 알림 이벤트</label>
+              <div class="chk-row">
+                <label><input type="checkbox" id="ev_login_fail" value="login_fail" /> 로그인 실패</label>
+                <label><input type="checkbox" id="ev_litellm_error" value="litellm_error" /> LiteLLM 장애</label>
+                <label><input type="checkbox" id="ev_backup_done" value="backup_done" /> 백업 완료</label>
+              </div>
+            </div>
+            <div class="actions" style="margin-top:14px;">
+              <button type="submit">설정 저장</button>
+              <button type="button" class="ghost" id="testWebhookBtn">웹훅 테스트 전송</button>
+            </div>
+          </form>
+          <div class="note" id="envOnlyNotice"></div>
+        </section>
+
+        <section class="card">
+          <h2>관리자 암호 변경</h2>
+          <p class="sub" id="pwStatusHint" style="margin-bottom:12px;">변경 시 기존 로그인 세션은 즉시 만료됩니다.</p>
+          <form id="passwordForm" class="row">
+            <div class="field"><label for="curPw">현재 암호</label><input id="curPw" type="password" required /></div>
+            <div class="field"><label for="newPw">새 암호 (8자 이상)</label><input id="newPw" type="password" minlength="8" required /></div>
+            <div class="field"><label for="newPw2">새 암호 확인</label><input id="newPw2" type="password" minlength="8" required /></div>
+            <button type="submit">암호 변경</button>
+          </form>
+        </section>
+      </div>
     </div>
   </div>
 
   <div class="modal-bg" id="tokenModal">
     <div class="modal">
       <h2 id="tokenModalTitle">새 토큰이 발급되었습니다</h2>
-      <p class="sub">앱의 <strong>설정 → 홈서버 연동</strong>에 붙여넣어 주세요. 목록에서도 언제든 전체 토큰을 다시 확인하고 복사할 수 있습니다.</p>
+      <p class="sub">가족 폰 앱의 <strong>설정 → 홈서버 연동 → QR 스캔</strong>으로 아래 QR을 찍거나 토큰을 붙여넣으세요.</p>
+      <div class="qr-box"><img id="tokenQrImg" alt="온보딩 QR" /></div>
       <div class="token-box" id="tokenValue"></div>
       <div class="sub">서버 주소: <strong id="originHint"></strong></div>
       <div class="actions" style="margin-top:14px; justify-content:flex-end;">
@@ -207,17 +269,18 @@
       clearTimeout(window._toastTimer);
       window._toastTimer = setTimeout(() => { t.style.display = "none"; }, 2600);
     };
-
     const fmtBytes = (b) => {
       if (!b) return "0 B";
       if (b < 1024) return b + " B";
       if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
       return (b / 1048576).toFixed(2) + " MB";
     };
-    const fmtTime = (ts) => {
-      if (!ts) return "-";
-      return new Date(ts * 1000).toLocaleString("ko-KR");
-    };
+    const fmtTime = (ts) => (ts ? new Date(ts * 1000).toLocaleString("ko-KR") : "-");
+    const makeCell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
+    const makeBadge = (text, cls) => { const s = document.createElement("span"); s.className = "badge " + (cls || ""); s.textContent = text; return s; };
+
+    let currentLogFilter = "all";
+    let currentTab = "overview";
 
     async function api(path, opts = {}) {
       const res = await fetch(path, {
@@ -234,35 +297,27 @@
       return data;
     }
 
-    function showLogin() {
-      el("appView").classList.add("hidden");
-      el("loginView").classList.remove("hidden");
-    }
+    function showLogin() { el("appView").classList.add("hidden"); el("loginView").classList.remove("hidden"); }
+    function showApp() { el("loginView").classList.add("hidden"); el("appView").classList.remove("hidden"); }
 
-    function showApp() {
-      el("loginView").classList.add("hidden");
-      el("appView").classList.remove("hidden");
-    }
-
-    function openTokenModal(title, token) {
+    function openTokenModal(title, userId, token) {
       el("tokenModalTitle").textContent = title;
       el("tokenValue").textContent = token;
       el("originHint").textContent = window.location.origin;
+      el("tokenQrImg").src = "/admin/api/users/" + encodeURIComponent(userId) + "/qr.svg?t=" + Date.now();
       el("tokenModal").style.display = "flex";
     }
 
-    function makeCell(text) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      return td;
-    }
-
-    function makeBadge(text, cls) {
-      const s = document.createElement("span");
-      s.className = "badge " + (cls || "");
-      s.textContent = text;
-      return s;
-    }
+    document.querySelectorAll("#tabNav .tab").forEach((btn) => {
+      btn.onclick = () => {
+        currentTab = btn.dataset.tab;
+        document.querySelectorAll("#tabNav .tab").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("hidden", p.id !== "panel-" + currentTab));
+        if (currentTab === "backups") loadBackups().catch(() => {});
+        if (currentTab === "logs") loadLogs().catch(() => {});
+        if (currentTab === "llm") loadLlmStats().catch(() => {});
+      };
+    });
 
     async function loadAll() {
       const [ov, usr, cfg] = await Promise.all([
@@ -271,7 +326,6 @@
         api("/admin/api/settings"),
       ]);
       showApp();
-
       el("serverSubtitle").textContent =
         "버전 v" + ov.version + " · LiteLLM: " + ov.litellm + " · NL API: " + (ov.nlApiConfigured ? "설정됨" : "미설정");
 
@@ -283,35 +337,37 @@
         ["총 백업 스냅샷", ov.backupCount + "개 (" + fmtBytes(ov.backupTotalBytes) + ")"],
         ["ISBN 캐시", ov.isbnCacheCount + "건"],
       ].forEach(([label, val]) => {
-        const d = document.createElement("div");
-        d.className = "stat";
-        const l = document.createElement("div");
-        l.className = "label"; l.textContent = label;
-        const v = document.createElement("div");
-        v.className = "val"; v.textContent = val;
-        d.append(l, v);
-        statsGrid.append(d);
+        const d = document.createElement("div"); d.className = "stat";
+        const l = document.createElement("div"); l.className = "label"; l.textContent = label;
+        const v = document.createElement("div"); v.className = "val"; v.textContent = val;
+        d.append(l, v); statsGrid.append(d);
       });
 
       const bBody = el("backupSummaryBody");
       bBody.replaceChildren();
       if (!ov.backupsByUser.length) {
         const tr = document.createElement("tr");
-        const td = makeCell("저장된 백업이 아직 없습니다.");
-        td.colSpan = 4; td.style.color = "#64748b";
+        const td = makeCell("저장된 백업이 아직 없습니다."); td.colSpan = 4; td.style.color = "#64748b";
         tr.append(td); bBody.append(tr);
       } else {
         ov.backupsByUser.forEach((row) => {
           const tr = document.createElement("tr");
-          tr.append(
-            makeCell(row.userId),
-            makeCell(row.count + "개"),
-            makeCell(fmtBytes(row.totalBytes)),
-            makeCell(fmtTime(row.latestAt))
-          );
+          tr.append(makeCell(row.userId), makeCell(row.count + "개"), makeCell(fmtBytes(row.totalBytes)), makeCell(fmtTime(row.latestAt)));
           bBody.append(tr);
         });
       }
+
+      // Populate backup user filter
+      const filterSel = el("backupUserFilter");
+      const prevFilter = filterSel.value;
+      filterSel.replaceChildren();
+      const optAll = document.createElement("option"); optAll.value = ""; optAll.textContent = "전체 사용자";
+      filterSel.append(optAll);
+      usr.users.forEach((u) => {
+        const opt = document.createElement("option"); opt.value = u.userId; opt.textContent = u.userId + " (" + u.displayName + ")";
+        filterSel.append(opt);
+      });
+      filterSel.value = prevFilter;
 
       const uBody = el("usersBody");
       uBody.replaceChildren();
@@ -320,209 +376,279 @@
         tr.append(makeCell(u.userId), makeCell(u.displayName));
         const srcTd = document.createElement("td");
         srcTd.append(makeBadge(u.source === "env" ? ".env" : "웹 관리", u.source === "env" ? "env" : ""));
+
         const tokTd = document.createElement("td");
-        tokTd.style.minWidth = "220px";
-        const tokWrap = document.createElement("div");
-        tokWrap.style.display = "flex";
-        tokWrap.style.alignItems = "center";
-        tokWrap.style.gap = "6px";
-        const tokSpan = document.createElement("code");
-        tokSpan.textContent = u.token || u.tokenPrefix || "-";
-        tokSpan.style.fontSize = "12px";
-        tokSpan.style.wordBreak = "break-all";
-        tokSpan.style.background = "#f1f5f9";
-        tokSpan.style.padding = "2px 6px";
-        tokSpan.style.borderRadius = "4px";
-        tokWrap.append(tokSpan);
+        tokTd.style.minWidth = "210px";
+        const tokWrap = document.createElement("div"); tokWrap.className = "actions";
+        const code = document.createElement("code"); code.className = "tok"; code.textContent = u.token || u.tokenPrefix || "-";
+        tokWrap.append(code);
         if (u.token) {
-          const cpBtn = document.createElement("button");
-          cpBtn.className = "ghost sm";
-          cpBtn.style.flexShrink = "0";
-          cpBtn.textContent = "복사";
-          cpBtn.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(u.token);
-              toast(u.userId + " 토큰을 복사했습니다.");
-            } catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
+          const cp = document.createElement("button"); cp.className = "ghost sm"; cp.textContent = "복사";
+          cp.onclick = async () => {
+            try { await navigator.clipboard.writeText(u.token); toast(u.userId + " 토큰을 복사했습니다."); }
+            catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
           };
-          tokWrap.append(cpBtn);
+          tokWrap.append(cp);
         }
         tokTd.append(tokWrap);
-        tr.append(srcTd, tokTd);
+
         const stTd = document.createElement("td");
         stTd.append(makeBadge(u.isActive ? "활성" : "비활성", u.isActive ? "ok" : "err"));
-        tr.append(stTd, makeCell(fmtTime(u.lastUsedAt)));
+        tr.append(srcTd, tokTd, stTd, makeCell(fmtTime(u.lastUsedAt)));
 
         const actTd = document.createElement("td");
-        if (u.source === "env") {
-          actTd.textContent = ".env 전용";
-          actTd.style.color = "#64748b";
-        } else {
-          const box = document.createElement("div");
-          box.className = "actions";
-          const toggleBtn = document.createElement("button");
-          toggleBtn.className = "ghost sm";
+        const box = document.createElement("div"); box.className = "actions";
+        if (u.token && !u.token.endsWith("...")) {
+          const qrBtn = document.createElement("button"); qrBtn.className = "ghost sm"; qrBtn.textContent = "QR";
+          qrBtn.onclick = () => openTokenModal(u.userId + " 온보딩 QR", u.userId, u.token);
+          box.append(qrBtn);
+        }
+        if (u.source !== "env") {
+          const toggleBtn = document.createElement("button"); toggleBtn.className = "ghost sm";
           toggleBtn.textContent = u.isActive ? "비활성화" : "활성화";
           toggleBtn.onclick = async () => {
             try {
-              await api("/admin/api/users/" + encodeURIComponent(u.userId), {
-                method: "PATCH",
-                body: JSON.stringify({ isActive: !u.isActive }),
-              });
-              toast(u.userId + " 상태를 변경했습니다.");
-              loadAll();
+              await api("/admin/api/users/" + encodeURIComponent(u.userId), { method: "PATCH", body: JSON.stringify({ isActive: !u.isActive }) });
+              toast(u.userId + " 상태를 변경했습니다."); loadAll();
             } catch (e) { toast(e.message); }
           };
-          const rotBtn = document.createElement("button");
-          rotBtn.className = "ghost sm";
-          rotBtn.textContent = "재발급";
+          const rotBtn = document.createElement("button"); rotBtn.className = "ghost sm"; rotBtn.textContent = "재발급";
           rotBtn.onclick = async () => {
             if (!confirm(u.userId + " 토큰을 재발급할까요? 기존 토큰은 즉시 만료됩니다.")) return;
             try {
               const r = await api("/admin/api/users/" + encodeURIComponent(u.userId) + "/rotate", { method: "POST" });
-              openTokenModal(u.userId + " 새 토큰 발급", r.token);
-              loadAll();
+              openTokenModal(u.userId + " 새 토큰 발급", u.userId, r.token); loadAll();
             } catch (e) { toast(e.message); }
           };
-          const delBtn = document.createElement("button");
-          delBtn.className = "danger sm";
-          delBtn.textContent = "삭제";
+          const delBtn = document.createElement("button"); delBtn.className = "danger sm"; delBtn.textContent = "삭제";
           delBtn.onclick = async () => {
             if (!confirm(u.userId + " 계정을 삭제할까요? (기존 백업 파일은 디스크에 유지됩니다.)")) return;
-            try {
-              await api("/admin/api/users/" + encodeURIComponent(u.userId), { method: "DELETE" });
-              toast(u.userId + " 계정을 삭제했습니다.");
-              loadAll();
-            } catch (e) { toast(e.message); }
+            try { await api("/admin/api/users/" + encodeURIComponent(u.userId), { method: "DELETE" }); toast("삭제했습니다."); loadAll(); }
+            catch (e) { toast(e.message); }
           };
           box.append(toggleBtn, rotBtn, delBtn);
-          actTd.append(box);
         }
+        actTd.append(box);
         tr.append(actTd);
         uBody.append(tr);
       });
 
-      const sGrid = el("settingsGrid");
-      sGrid.replaceChildren();
+      renderSettings(cfg);
+      if (currentTab === "backups") loadBackups().catch(() => {});
+      if (currentTab === "logs") loadLogs().catch(() => {});
+      if (currentTab === "llm") loadLlmStats().catch(() => {});
+    }
+
+    function renderSettings(cfg) {
+      const sGrid = el("settingsGrid"); sGrid.replaceChildren();
       const labels = {
         nl_api_key: ["국립중앙도서관 API 키 (NL_API_KEY)", "password"],
         google_books_api_key: ["Google Books API 키 (선택)", "password"],
         litellm_vision_model: ["LiteLLM Vision 모델 별칭", "text"],
+        litellm_report_model: ["LiteLLM 리포트 모델 별칭", "text"],
         max_backup_snapshots: ["사용자별 백업 보존 개수", "number"],
         max_backup_bytes: ["백업 업로드 상한 (Bytes)", "number"],
         max_upload_bytes: ["표지 이미지 업로드 상한 (Bytes)", "number"],
         rate_limit_per_min: ["일반 API 분당 제한", "number"],
         vision_rate_limit_per_min: ["표지 인식 분당 제한", "number"],
+        webhook_url: ["알림 웹훅 URL (Discord/Slack)", "password"],
       };
       Object.entries(labels).forEach(([key, [title, type]]) => {
-        const meta = cfg.settings[key];
-        if (!meta) return;
-        const wrap = document.createElement("div");
-        wrap.className = "field";
+        const meta = cfg.settings[key]; if (!meta) return;
+        const wrap = document.createElement("div"); wrap.className = "field";
         const lblRow = document.createElement("div");
-        lblRow.style.display = "flex";
-        lblRow.style.justifyContent = "space-between";
-        lblRow.style.alignItems = "center";
-        const lbl = document.createElement("label");
-        lbl.textContent = title;
-        lbl.htmlFor = "cfg_" + key;
+        lblRow.style.display = "flex"; lblRow.style.justifyContent = "space-between"; lblRow.style.alignItems = "center";
+        const lbl = document.createElement("label"); lbl.textContent = title; lbl.htmlFor = "cfg_" + key;
         lblRow.append(lbl);
         if (meta.overridden) {
-          const rst = document.createElement("button");
-          rst.type = "button";
-          rst.className = "ghost sm";
-          rst.textContent = "기본값";
+          const rst = document.createElement("button"); rst.type = "button"; rst.className = "ghost sm"; rst.textContent = "기본값";
           rst.onclick = async () => {
-            try {
-              await api("/admin/api/settings/" + encodeURIComponent(key), { method: "DELETE" });
-              toast(key + " 기본값으로 복원했습니다.");
-              loadAll();
-            } catch (e) { toast(e.message); }
+            try { await api("/admin/api/settings/" + encodeURIComponent(key), { method: "DELETE" }); toast("기본값 복원 완료"); loadAll(); }
+            catch (e) { toast(e.message); }
           };
           lblRow.append(rst);
         }
-        const inp = document.createElement("input");
-        inp.id = "cfg_" + key;
-        inp.name = key;
-        inp.type = type;
+        const inp = document.createElement("input"); inp.id = "cfg_" + key; inp.name = key; inp.type = type;
         if (meta.isSecret) {
           inp.placeholder = meta.configured ? ("설정됨 (" + meta.preview + ") — 변경 시 입력") : "미설정";
         } else {
-          inp.value = meta.value;
-          inp.placeholder = "기본값: " + meta.default;
+          inp.value = meta.value; inp.placeholder = "기본값: " + meta.default;
         }
-        wrap.append(lblRow, inp);
-        sGrid.append(wrap);
+        wrap.append(lblRow, inp); sGrid.append(wrap);
       });
+      const events = (cfg.settings.webhook_events?.value || "").split(",");
+      ["login_fail", "litellm_error", "backup_done"].forEach((ev) => {
+        el("ev_" + ev).checked = events.includes(ev);
+      });
+      el("pwStatusHint").textContent = cfg.passwordOverridden
+        ? "현재 웹에서 변경된 암호가 적용 중입니다. 변경 시 기존 세션은 만료됩니다."
+        : "현재 .env의 기본 암호를 사용 중입니다. 변경 시 기존 세션은 만료됩니다.";
       el("envOnlyNotice").textContent = cfg.envOnlyNotice || "";
     }
 
-    el("loginForm").onsubmit = async (e) => {
-      e.preventDefault();
-      el("loginErr").classList.add("hidden");
-      try {
-        await api("/admin/api/login", {
-          method: "POST",
-          body: JSON.stringify({ password: el("loginPw").value }),
-        });
-        el("loginPw").value = "";
-        await loadAll();
-      } catch (err) {
-        el("loginErr").textContent = err.message;
-        el("loginErr").classList.remove("hidden");
+    async function loadBackups() {
+      const uid = el("backupUserFilter").value;
+      const r = await api("/admin/api/backups" + (uid ? "?userId=" + encodeURIComponent(uid) : ""));
+      const body = el("backupsTableBody"); body.replaceChildren();
+      if (!r.snapshots.length) {
+        const tr = document.createElement("tr"); const td = makeCell("저장된 백업이 없습니다.");
+        td.colSpan = 7; td.style.color = "#64748b"; tr.append(td); body.append(tr); return;
       }
-    };
+      r.snapshots.forEach((s) => {
+        const tr = document.createElement("tr");
+        tr.append(
+          makeCell(s.filename), makeCell(s.userId), makeCell(s.sourceMode),
+          makeCell(s.bookCount + "권"), makeCell(fmtBytes(s.sizeBytes)), makeCell(fmtTime(s.createdAt))
+        );
+        const act = document.createElement("td"); const box = document.createElement("div"); box.className = "actions";
+        const dl = document.createElement("button"); dl.className = "ghost sm"; dl.textContent = "다운로드";
+        dl.onclick = () => {
+          window.location.href = "/admin/api/backups/" + encodeURIComponent(s.userId) + "/" + encodeURIComponent(s.filename) + "/download";
+        };
+        const del = document.createElement("button"); del.className = "danger sm"; del.textContent = "삭제";
+        del.onclick = async () => {
+          if (!confirm(s.filename + " 백업 파일을 삭제할까요?")) return;
+          try {
+            await api("/admin/api/backups/" + encodeURIComponent(s.userId) + "/" + encodeURIComponent(s.filename), { method: "DELETE" });
+            toast("백업을 삭제했습니다."); loadBackups(); loadAll();
+          } catch (e) { toast(e.message); }
+        };
+        box.append(dl, del); act.append(box); tr.append(act); body.append(tr);
+      });
+    }
 
-    el("logoutBtn").onclick = async () => {
-      await api("/admin/api/logout", { method: "POST" }).catch(() => {});
-      showLogin();
+    async function loadLogs() {
+      const qs = new URLSearchParams({ limit: "100" });
+      if (currentLogFilter === "errors") qs.set("errorsOnly", "true");
+      if (currentLogFilter === "cover") qs.set("pathPrefix", "/api/books/recognize-cover");
+      if (currentLogFilter === "backup") qs.set("pathPrefix", "/api/backups");
+      const r = await api("/admin/api/logs?" + qs.toString());
+      const body = el("logsTableBody"); body.replaceChildren();
+      if (!r.logs.length) {
+        const tr = document.createElement("tr"); const td = makeCell("조건에 맞는 로그가 없습니다.");
+        td.colSpan = 7; td.style.color = "#64748b"; tr.append(td); body.append(tr); return;
+      }
+      r.logs.forEach((l) => {
+        const tr = document.createElement("tr");
+        const stTd = document.createElement("td");
+        stTd.append(makeBadge(String(l.statusCode), l.statusCode >= 500 ? "err" : (l.statusCode >= 400 ? "warn" : "ok")));
+        tr.append(
+          makeCell(fmtTime(l.createdAt)), makeCell(l.userId || "-"),
+          makeCell(l.method + " " + l.path), stTd,
+          makeCell(l.durationMs + "ms"), makeCell(l.detail || "-"), makeCell(l.clientIp || "-")
+        );
+        body.append(tr);
+      });
+    }
+
+    async function loadLlmStats() {
+      const days = el("llmDaysSelect").value;
+      const r = await api("/admin/api/llm-stats?days=" + encodeURIComponent(days));
+      const bars = el("llmBars"); bars.replaceChildren();
+      if (!r.byModel.length) {
+        const p = document.createElement("p"); p.className = "sub"; p.textContent = "기간 내 LLM 호출 기록이 없습니다.";
+        bars.append(p);
+      } else {
+        const maxTotal = Math.max(1, ...r.byModel.map((m) => m.total));
+        r.byModel.forEach((m) => {
+          const wrap = document.createElement("div"); wrap.style.marginBottom = "10px";
+          const rate = m.total ? Math.round((m.successCount / m.total) * 100) : 0;
+          const lbl = document.createElement("div");
+          lbl.style.fontSize = "13px"; lbl.style.marginBottom = "4px";
+          lbl.textContent = m.model + " — " + m.total + "회 (성공 " + rate + "%, 429 " + m.rateLimitCount + "회, 평균 " + m.avgMs + "ms)";
+          const bg = document.createElement("div"); bg.className = "bar-bg";
+          const fill = document.createElement("div"); fill.className = "bar-fill";
+          fill.style.width = Math.max(4, Math.round((m.total / maxTotal) * 100)) + "%";
+          bg.append(fill); wrap.append(lbl, bg); bars.append(wrap);
+        });
+      }
+      const rb = el("llmRecentBody"); rb.replaceChildren();
+      if (!r.recent.length) {
+        const tr = document.createElement("tr"); const td = makeCell("기록 없음");
+        td.colSpan = 7; td.style.color = "#64748b"; tr.append(td); rb.append(tr); return;
+      }
+      r.recent.forEach((x) => {
+        const tr = document.createElement("tr");
+        const stTd = document.createElement("td");
+        stTd.append(makeBadge(x.success ? "성공" : ("실패" + (x.statusCode ? " " + x.statusCode : "")), x.success ? "ok" : "err"));
+        tr.append(
+          makeCell(fmtTime(x.createdAt)), makeCell(x.userId || "-"), makeCell(x.taskType),
+          makeCell(x.actualModel || x.requestedModel), stTd,
+          makeCell(x.durationMs + "ms"), makeCell(x.errorText || "-")
+        );
+        rb.append(tr);
+      });
+    }
+
+    el("loginForm").onsubmit = async (e) => {
+      e.preventDefault(); el("loginErr").classList.add("hidden");
+      try {
+        await api("/admin/api/login", { method: "POST", body: JSON.stringify({ password: el("loginPw").value }) });
+        el("loginPw").value = ""; await loadAll();
+      } catch (err) { el("loginErr").textContent = err.message; el("loginErr").classList.remove("hidden"); }
     };
+    el("logoutBtn").onclick = async () => { await api("/admin/api/logout", { method: "POST" }).catch(() => {}); showLogin(); };
     el("refreshBtn").onclick = () => loadAll().then(() => toast("새로고침했습니다.")).catch(() => {});
+    el("backupUserFilter").onchange = () => loadBackups().catch(() => {});
+    el("reloadBackupsBtn").onclick = () => loadBackups().catch(() => {});
+    el("reloadLogsBtn").onclick = () => loadLogs().catch(() => {});
+    el("llmDaysSelect").onchange = () => loadLlmStats().catch(() => {});
+
+    document.querySelectorAll("#logFilters .tab").forEach((btn) => {
+      btn.onclick = () => {
+        currentLogFilter = btn.dataset.filter;
+        document.querySelectorAll("#logFilters .tab").forEach((b) => b.classList.toggle("active", b === btn));
+        loadLogs().catch(() => {});
+      };
+    });
 
     el("clearCacheBtn").onclick = async () => {
       if (!confirm("ISBN 도서 캐시를 모두 비울까요?")) return;
-      try {
-        const r = await api("/admin/api/cache/isbn", { method: "DELETE" });
-        toast("캐시 " + r.removed + "건을 비웠습니다.");
-        loadAll();
-      } catch (e) { toast(e.message); }
+      try { const r = await api("/admin/api/cache/isbn", { method: "DELETE" }); toast("캐시 " + r.removed + "건을 비웠습니다."); loadAll(); }
+      catch (e) { toast(e.message); }
     };
-
     el("createUserForm").onsubmit = async (e) => {
       e.preventDefault();
       try {
         const r = await api("/admin/api/users", {
           method: "POST",
-          body: JSON.stringify({
-            userId: el("newUserId").value.trim(),
-            displayName: el("newUserName").value.trim(),
-          }),
+          body: JSON.stringify({ userId: el("newUserId").value.trim(), displayName: el("newUserName").value.trim() }),
         });
-        el("newUserId").value = "";
-        el("newUserName").value = "";
-        openTokenModal(r.user.userId + " (" + r.user.displayName + ") 토큰 발급", r.token);
+        el("newUserId").value = ""; el("newUserName").value = "";
+        openTokenModal(r.user.userId + " (" + r.user.displayName + ") 토큰 발급", r.user.userId, r.token);
         loadAll();
       } catch (err) { toast(err.message); }
     };
-
     el("settingsForm").onsubmit = async (e) => {
       e.preventDefault();
       const body = {};
-      new FormData(el("settingsForm")).forEach((val, key) => {
-        if (val !== "") body[key] = val;
-      });
+      new FormData(el("settingsForm")).forEach((val, key) => { if (val !== "") body[key] = val; });
+      body.webhook_events = ["login_fail", "litellm_error", "backup_done"].filter((ev) => el("ev_" + ev).checked).join(",");
       try {
         const r = await api("/admin/api/settings", { method: "PUT", body: JSON.stringify(body) });
-        toast("설정을 저장했습니다 (" + r.updatedKeys.length + "개 항목).");
-        loadAll();
+        toast("설정을 저장했습니다 (" + r.updatedKeys.length + "개 항목)."); loadAll();
       } catch (err) { toast(err.message); }
     };
-
-    el("copyTokenBtn").onclick = async () => {
+    el("testWebhookBtn").onclick = async () => {
+      const draft = el("cfg_webhook_url")?.value?.trim() || "";
       try {
-        await navigator.clipboard.writeText(el("tokenValue").textContent);
-        toast("토큰을 클립보드에 복사했습니다.");
-      } catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
+        const r = await api("/admin/api/webhook/test", { method: "POST", body: JSON.stringify({ url: draft || null }) });
+        toast(r.message);
+      } catch (err) { toast(err.message); }
+    };
+    el("passwordForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const cur = el("curPw").value, nw = el("newPw").value, nw2 = el("newPw2").value;
+      if (nw !== nw2) { toast("새 암호가 일치하지 않습니다."); return; }
+      try {
+        await api("/admin/api/password", { method: "POST", body: JSON.stringify({ currentPassword: cur, newPassword: nw }) });
+        el("curPw").value = ""; el("newPw").value = ""; el("newPw2").value = "";
+        toast("관리자 암호를 변경했습니다."); loadAll();
+      } catch (err) { toast(err.message); }
+    };
+    el("copyTokenBtn").onclick = async () => {
+      try { await navigator.clipboard.writeText(el("tokenValue").textContent); toast("토큰을 복사했습니다."); }
+      catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
     };
     el("closeTokenBtn").onclick = () => { el("tokenModal").style.display = "none"; };
 
