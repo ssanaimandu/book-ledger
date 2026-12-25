@@ -36,4 +36,4 @@
 
 ## 6. 문의처
 - 앱 이름: BookLedger
-- 문의: *(배포 시 본인 이메일 주소를 입력해 주세요)*
+- 문의: ssanaimandu@naver.com
