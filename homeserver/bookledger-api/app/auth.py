@@ -1,11 +1,24 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
+import secrets
 import threading
 import time
 from collections import deque
 
 from fastapi import HTTPException, status
+
+ADMIN_COOKIE_NAME = "bl_admin_session"
+ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def generate_user_token() -> str:
+    return f"bl-{secrets.token_hex(24)}"
 
 
 def _match_user(provided: str, user_tokens: dict[str, str]) -> str | None:
@@ -16,20 +29,27 @@ def _match_user(provided: str, user_tokens: dict[str, str]) -> str | None:
     return matched
 
 
+def extract_bearer_token(authorization: str | None) -> str | None:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    token = authorization[len("Bearer "):].strip()
+    return token or None
+
+
 def verify_bearer_token(authorization: str | None, user_tokens: dict[str, str]) -> str:
     if not user_tokens:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Server API token is not configured.",
         )
-    if not authorization or not authorization.startswith("Bearer "):
+    provided = extract_bearer_token(authorization)
+    if not provided:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid Authorization header.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    provided = authorization[len("Bearer "):].strip()
-    matched_user = _match_user(provided, user_tokens) if provided else None
+    matched_user = _match_user(provided, user_tokens)
     if matched_user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -45,13 +65,55 @@ def resolve_optional_user(
     """For /api/health: returns (authenticated, user_id). (None, None) if no header sent."""
     if not authorization:
         return None, None
-    if not authorization.startswith("Bearer "):
-        return False, None
-    provided = authorization[len("Bearer "):].strip()
+    provided = extract_bearer_token(authorization)
     if not provided or not user_tokens:
         return False, None
     matched = _match_user(provided, user_tokens)
     return (matched is not None), matched
+
+
+class AdminSessionManager:
+    """Stateless HMAC-SHA256 signed session cookie derived from BOOKLEDGER_ADMIN_PASSWORD."""
+
+    def __init__(self, admin_password: str, ttl_seconds: int = ADMIN_SESSION_TTL_SECONDS) -> None:
+        self._admin_password = admin_password.strip()
+        self._ttl_seconds = ttl_seconds
+        self._signing_key = (
+            hashlib.sha256(f"bookledger-admin-session:{self._admin_password}".encode("utf-8")).digest()
+            if self._admin_password
+            else b""
+        )
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self._admin_password)
+
+    def verify_password(self, provided: str) -> bool:
+        if not self._admin_password or not provided:
+            return False
+        return hmac.compare_digest(provided, self._admin_password)
+
+    def issue_token(self) -> str:
+        exp = int(time.time()) + self._ttl_seconds
+        nonce = secrets.token_hex(8)
+        payload = f"{exp}.{nonce}"
+        sig = hmac.new(self._signing_key, payload.encode("ascii"), hashlib.sha256).hexdigest()
+        return f"{payload}.{sig}"
+
+    def verify_token(self, cookie_value: str | None) -> bool:
+        if not self.is_configured or not cookie_value:
+            return False
+        parts = cookie_value.split(".")
+        if len(parts) != 3:
+            return False
+        exp_str, nonce, provided_sig = parts
+        if not exp_str.isdigit() or not nonce:
+            return False
+        if int(exp_str) <= int(time.time()):
+            return False
+        payload = f"{exp_str}.{nonce}"
+        expected_sig = hmac.new(self._signing_key, payload.encode("ascii"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(provided_sig, expected_sig)
 
 
 class SlidingWindowRateLimiter:

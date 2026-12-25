@@ -29,6 +29,7 @@ def parse_user_tokens(default_token: str, raw_user_tokens: str) -> dict[str, str
 @dataclass(frozen=True)
 class Settings:
     api_token: str
+    admin_password: str = ""
     user_tokens: dict[str, str] = field(default_factory=dict)
     litellm_base_url: str = "http://127.0.0.1:4000/v1"
     litellm_master_key: str = ""
@@ -67,6 +68,7 @@ class Settings:
         raw_user_tokens = os.getenv("BOOKLEDGER_USER_TOKENS", "").strip()
         return cls(
             api_token=api_token,
+            admin_password=os.getenv("BOOKLEDGER_ADMIN_PASSWORD", "").strip(),
             user_tokens=parse_user_tokens(api_token, raw_user_tokens),
             litellm_base_url=os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1").rstrip("/"),
             litellm_master_key=os.getenv("LITELLM_MASTER_KEY", "").strip(),

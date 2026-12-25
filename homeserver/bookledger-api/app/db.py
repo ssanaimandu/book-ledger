@@ -58,6 +58,22 @@ class Database:
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY(user_id, cover_key)
             );
+
+            CREATE TABLE IF NOT EXISTS users (
+                user_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                token_prefix TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL,
+                last_used_at INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS runtime_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             """
         )
         await self._migrate_user_id_columns(conn)
@@ -341,3 +357,165 @@ class Database:
             "sha256": row["sha256"],
             "createdAt": int(row["created_at"]),
         }
+
+    # --- Family / DB Users ---
+
+    async def create_user(
+        self,
+        *,
+        user_id: str,
+        display_name: str,
+        token_hash: str,
+        token_prefix: str,
+    ) -> dict[str, Any]:
+        now = int(time.time())
+        await self.conn.execute(
+            """
+            INSERT INTO users (user_id, display_name, token_hash, token_prefix, is_active, created_at, last_used_at)
+            VALUES (?, ?, ?, ?, 1, ?, NULL)
+            """,
+            (user_id, display_name, token_hash, token_prefix, now),
+        )
+        await self.conn.commit()
+        return {
+            "userId": user_id,
+            "displayName": display_name,
+            "tokenPrefix": token_prefix,
+            "isActive": True,
+            "createdAt": now,
+            "lastUsedAt": None,
+            "source": "db",
+        }
+
+    async def list_users(self) -> list[dict[str, Any]]:
+        async with self.conn.execute(
+            """
+            SELECT user_id, display_name, token_prefix, is_active, created_at, last_used_at
+            FROM users
+            ORDER BY created_at ASC, user_id ASC
+            """
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "userId": r["user_id"],
+                "displayName": r["display_name"],
+                "tokenPrefix": r["token_prefix"],
+                "isActive": bool(r["is_active"]),
+                "createdAt": int(r["created_at"]),
+                "lastUsedAt": int(r["last_used_at"]) if r["last_used_at"] is not None else None,
+                "source": "db",
+            }
+            for r in rows
+        ]
+
+    async def get_user_by_token_hash(self, token_hash: str) -> dict[str, Any] | None:
+        async with self.conn.execute(
+            "SELECT user_id, display_name, is_active FROM users WHERE token_hash = ?",
+            (token_hash,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "userId": row["user_id"],
+            "displayName": row["display_name"],
+            "isActive": bool(row["is_active"]),
+        }
+
+    async def touch_user_last_used(self, user_id: str) -> None:
+        now = int(time.time())
+        await self.conn.execute(
+            "UPDATE users SET last_used_at = ? WHERE user_id = ?",
+            (now, user_id),
+        )
+        await self.conn.commit()
+
+    async def update_user_active(self, user_id: str, is_active: bool) -> bool:
+        cur = await self.conn.execute(
+            "UPDATE users SET is_active = ? WHERE user_id = ?",
+            (1 if is_active else 0, user_id),
+        )
+        await self.conn.commit()
+        return cur.rowcount > 0
+
+    async def rotate_user_token(self, user_id: str, new_token_hash: str, new_prefix: str) -> bool:
+        cur = await self.conn.execute(
+            "UPDATE users SET token_hash = ?, token_prefix = ? WHERE user_id = ?",
+            (new_token_hash, new_prefix, user_id),
+        )
+        await self.conn.commit()
+        return cur.rowcount > 0
+
+    async def delete_user(self, user_id: str) -> bool:
+        cur = await self.conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+        await self.conn.commit()
+        return cur.rowcount > 0
+
+    # --- Runtime Settings ---
+
+    async def get_all_runtime_settings(self) -> dict[str, str]:
+        async with self.conn.execute("SELECT key, value FROM runtime_settings") as cur:
+            rows = await cur.fetchall()
+        return {str(r["key"]): str(r["value"]) for r in rows}
+
+    async def set_runtime_settings(self, values: dict[str, str]) -> None:
+        now = int(time.time())
+        for key, value in values.items():
+            await self.conn.execute(
+                """
+                INSERT INTO runtime_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = excluded.updated_at
+                """,
+                (key, value, now),
+            )
+        await self.conn.commit()
+
+    async def delete_runtime_setting(self, key: str) -> bool:
+        cur = await self.conn.execute("DELETE FROM runtime_settings WHERE key = ?", (key,))
+        await self.conn.commit()
+        return cur.rowcount > 0
+
+    # --- Overview / Maintenance ---
+
+    async def get_overview_stats(self) -> dict[str, Any]:
+        async with self.conn.execute("SELECT COUNT(*) AS cnt FROM isbn_cache") as cur:
+            isbn_count = int((await cur.fetchone())["cnt"])
+        async with self.conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM backup_snapshots"
+        ) as cur:
+            b_row = await cur.fetchone()
+        async with self.conn.execute(
+            """
+            SELECT user_id, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes, MAX(created_at) AS latest_at
+            FROM backup_snapshots
+            GROUP BY user_id
+            ORDER BY user_id ASC
+            """
+        ) as cur:
+            per_user_rows = await cur.fetchall()
+        async with self.conn.execute("SELECT COUNT(*) AS cnt FROM cover_files") as cur:
+            cover_count = int((await cur.fetchone())["cnt"])
+        return {
+            "isbnCacheCount": isbn_count,
+            "backupCount": int(b_row["cnt"]),
+            "backupTotalBytes": int(b_row["total_bytes"]),
+            "coverFileCount": cover_count,
+            "backupsByUser": [
+                {
+                    "userId": r["user_id"],
+                    "count": int(r["cnt"]),
+                    "totalBytes": int(r["total_bytes"]),
+                    "latestAt": int(r["latest_at"]) if r["latest_at"] is not None else None,
+                }
+                for r in per_user_rows
+            ],
+        }
+
+    async def clear_isbn_cache(self) -> int:
+        cur = await self.conn.execute("DELETE FROM isbn_cache")
+        await self.conn.commit()
+        return cur.rowcount

@@ -121,11 +121,27 @@ class BookLookupService:
         db: Database,
         nl_api_key: str,
         google_books_api_key: str = "",
+        nl_api_key_provider: Any = None,
+        google_books_api_key_provider: Any = None,
     ) -> None:
         self._http = http_client
         self._db = db
-        self._nl_api_key = nl_api_key.strip()
-        self._google_books_api_key = google_books_api_key.strip()
+        self._nl_api_key_static = nl_api_key.strip()
+        self._google_books_api_key_static = google_books_api_key.strip()
+        self._nl_api_key_provider = nl_api_key_provider
+        self._google_books_api_key_provider = google_books_api_key_provider
+
+    @property
+    def _nl_api_key(self) -> str:
+        if self._nl_api_key_provider is not None:
+            return str(self._nl_api_key_provider()).strip()
+        return self._nl_api_key_static
+
+    @property
+    def _google_books_api_key(self) -> str:
+        if self._google_books_api_key_provider is not None:
+            return str(self._google_books_api_key_provider()).strip()
+        return self._google_books_api_key_static
 
     async def find_by_isbn(self, isbn13: str) -> tuple[dict[str, Any] | None, bool]:
         """Returns (book_dict_or_none, cache_hit)."""

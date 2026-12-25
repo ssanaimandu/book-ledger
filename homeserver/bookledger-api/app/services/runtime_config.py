@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from app.config import Settings
+from app.db import Database
+
+ALLOWED_RUNTIME_KEYS = (
+    "nl_api_key",
+    "google_books_api_key",
+    "litellm_vision_model",
+    "max_backup_snapshots",
+    "max_backup_bytes",
+    "max_upload_bytes",
+    "rate_limit_per_min",
+    "vision_rate_limit_per_min",
+)
+
+SECRET_KEYS = {"nl_api_key", "google_books_api_key"}
+
+
+@dataclass(frozen=True)
+class EffectiveRuntimeConfig:
+    nl_api_key: str
+    google_books_api_key: str
+    litellm_vision_model: str
+    max_backup_snapshots: int
+    max_backup_bytes: int
+    max_upload_bytes: int
+    rate_limit_per_min: int
+    vision_rate_limit_per_min: int
+
+
+class RuntimeConfigProvider:
+    """Merges .env Settings defaults with runtime DB overrides from /admin."""
+
+    def __init__(self, settings: Settings, db: Database) -> None:
+        self._settings = settings
+        self._db = db
+        self._overrides: dict[str, str] = {}
+
+    async def reload(self) -> None:
+        self._overrides = await self._db.get_all_runtime_settings()
+
+    def _str(self, key: str, default: str) -> str:
+        return self._overrides[key] if key in self._overrides else default
+
+    def _int(self, key: str, default: int, minimum: int = 1) -> int:
+        raw = self._overrides.get(key)
+        if raw is None:
+            return default
+        try:
+            return max(minimum, int(raw))
+        except ValueError:
+            return default
+
+    @property
+    def effective(self) -> EffectiveRuntimeConfig:
+        s = self._settings
+        return EffectiveRuntimeConfig(
+            nl_api_key=self._str("nl_api_key", s.nl_api_key).strip(),
+            google_books_api_key=self._str("google_books_api_key", s.google_books_api_key).strip(),
+            litellm_vision_model=self._str("litellm_vision_model", s.litellm_vision_model).strip()
+            or s.litellm_vision_model,
+            max_backup_snapshots=self._int("max_backup_snapshots", s.max_backup_snapshots, 1),
+            max_backup_bytes=self._int("max_backup_bytes", s.max_backup_bytes, 1024),
+            max_upload_bytes=self._int("max_upload_bytes", s.max_upload_bytes, 1024),
+            rate_limit_per_min=self._int("rate_limit_per_min", s.rate_limit_per_min, 1),
+            vision_rate_limit_per_min=self._int("vision_rate_limit_per_min", s.vision_rate_limit_per_min, 1),
+        )
+
+    def _override_flag(self, key: str) -> bool:
+        return key in self._overrides
+
+    def to_admin_view(self) -> dict[str, Any]:
+        eff = self.effective
+        return {
+            "nl_api_key": {
+                "configured": bool(eff.nl_api_key),
+                "preview": _mask_secret(eff.nl_api_key),
+                "overridden": self._override_flag("nl_api_key"),
+                "isSecret": True,
+            },
+            "google_books_api_key": {
+                "configured": bool(eff.google_books_api_key),
+                "preview": _mask_secret(eff.google_books_api_key),
+                "overridden": self._override_flag("google_books_api_key"),
+                "isSecret": True,
+            },
+            "litellm_vision_model": {
+                "value": eff.litellm_vision_model,
+                "default": self._settings.litellm_vision_model,
+                "overridden": self._override_flag("litellm_vision_model"),
+            },
+            "max_backup_snapshots": {
+                "value": eff.max_backup_snapshots,
+                "default": self._settings.max_backup_snapshots,
+                "overridden": self._override_flag("max_backup_snapshots"),
+            },
+            "max_backup_bytes": {
+                "value": eff.max_backup_bytes,
+                "default": self._settings.max_backup_bytes,
+                "overridden": self._override_flag("max_backup_bytes"),
+            },
+            "max_upload_bytes": {
+                "value": eff.max_upload_bytes,
+                "default": self._settings.max_upload_bytes,
+                "overridden": self._override_flag("max_upload_bytes"),
+            },
+            "rate_limit_per_min": {
+                "value": eff.rate_limit_per_min,
+                "default": self._settings.rate_limit_per_min,
+                "overridden": self._override_flag("rate_limit_per_min"),
+            },
+            "vision_rate_limit_per_min": {
+                "value": eff.vision_rate_limit_per_min,
+                "default": self._settings.vision_rate_limit_per_min,
+                "overridden": self._override_flag("vision_rate_limit_per_min"),
+            },
+        }
+
+
+def _mask_secret(value: str) -> str:
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "****"
+    return f"{value[:4]}...{value[-4:]}"

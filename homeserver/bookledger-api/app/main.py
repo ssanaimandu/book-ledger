@@ -14,11 +14,20 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
-from app.auth import SlidingWindowRateLimiter, resolve_optional_user, verify_bearer_token
+from app.admin_routes import build_admin_router
+from app.auth import (
+    AdminSessionManager,
+    SlidingWindowRateLimiter,
+    extract_bearer_token,
+    hash_token,
+    resolve_optional_user,
+    verify_bearer_token,
+)
 from app.config import Settings
 from app.db import Database
 from app.services.book_lookup import BookLookupService, normalize_isbn13
 from app.services.litellm_client import LiteLLMClient
+from app.services.runtime_config import RuntimeConfigProvider
 
 KST = timezone(timedelta(hours=9))
 BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.(json|blbak)$")
@@ -63,7 +72,10 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
     db = Database(cfg.db_path, cfg.backups_dir, cfg.covers_dir)
+    runtime_cfg = RuntimeConfigProvider(cfg, db)
+    session_manager = AdminSessionManager(cfg.admin_password)
     rate_limiter = SlidingWindowRateLimiter(window_seconds=60.0)
+    env_user_tokens = cfg.resolved_user_tokens()
 
     state: dict[str, Any] = {
         "http": None,
@@ -74,6 +86,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await db.connect()
+        await runtime_cfg.reload()
         http_client = httpx.AsyncClient(follow_redirects=True)
         state["http"] = http_client
         if state["lookup"] is None:
@@ -82,6 +95,8 @@ def create_app(
                 db=db,
                 nl_api_key=cfg.nl_api_key,
                 google_books_api_key=cfg.google_books_api_key,
+                nl_api_key_provider=lambda: runtime_cfg.effective.nl_api_key,
+                google_books_api_key_provider=lambda: runtime_cfg.effective.google_books_api_key,
             )
         if state["litellm"] is None:
             state["litellm"] = LiteLLMClient(
@@ -89,6 +104,7 @@ def create_app(
                 base_url=cfg.litellm_base_url,
                 master_key=cfg.litellm_master_key,
                 vision_model=cfg.litellm_vision_model,
+                vision_model_provider=lambda: runtime_cfg.effective.litellm_vision_model,
             )
         try:
             yield
@@ -98,26 +114,73 @@ def create_app(
 
     app = FastAPI(title="BookLedger HomeServer API", version=cfg.app_version, lifespan=lifespan)
 
-    user_tokens = cfg.resolved_user_tokens()
+    async def resolve_authenticated_user(authorization: str | None) -> str | None:
+        provided = extract_bearer_token(authorization)
+        if not provided:
+            return None
+        # Check DB users first (supports instant create/disable/rotate)
+        db_user = await db.get_user_by_token_hash(hash_token(provided))
+        if db_user is not None:
+            if not db_user["isActive"]:
+                return None
+            await db.touch_user_last_used(db_user["userId"])
+            return str(db_user["userId"])
+        # Fallback to static .env tokens
+        ok, env_uid = resolve_optional_user(authorization, env_user_tokens)
+        return env_uid if ok else None
 
-    def require_auth(authorization: str | None = Header(default=None)) -> str:
-        user_id = verify_bearer_token(authorization, user_tokens)
-        rate_limiter.check(f"general:{user_id}", cfg.rate_limit_per_min)
+    async def require_auth(authorization: str | None = Header(default=None)) -> str:
+        provided = extract_bearer_token(authorization)
+        if not provided:
+            # Delegate consistent 503/401 behavior
+            if not env_user_tokens and not (await db.list_users()):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Server API token is not configured.",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing or invalid Authorization header.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        user_id = await resolve_authenticated_user(authorization)
+        if user_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or disabled API token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        rate_limiter.check(f"general:{user_id}", runtime_cfg.effective.rate_limit_per_min)
         return user_id
 
-    def require_vision_rate_limit(user_id: str = Depends(require_auth)) -> str:
-        rate_limiter.check(f"vision:{user_id}", cfg.vision_rate_limit_per_min)
+    async def require_vision_rate_limit(user_id: str = Depends(require_auth)) -> str:
+        rate_limiter.check(f"vision:{user_id}", runtime_cfg.effective.vision_rate_limit_per_min)
         return user_id
+
+    app.include_router(
+        build_admin_router(
+            cfg=cfg,
+            db=db,
+            runtime_cfg=runtime_cfg,
+            session_manager=session_manager,
+            rate_limiter=rate_limiter,
+            state=state,
+        )
+    )
 
     @app.get("/api/health")
     async def health(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         litellm_status = await state["litellm"].check_health()
-        authenticated, user_id = resolve_optional_user(authorization, user_tokens)
+        authenticated: bool | None = None
+        user_id: str | None = None
+        if authorization:
+            user_id = await resolve_authenticated_user(authorization)
+            authenticated = user_id is not None
         return {
             "status": "ok",
             "version": cfg.app_version,
             "litellm": litellm_status,
-            "nl_api_configured": bool(cfg.nl_api_key),
+            "nl_api_configured": bool(runtime_cfg.effective.nl_api_key),
             "authenticated": authenticated,
             "userId": user_id,
             "timestamp": datetime.now(KST).isoformat(timespec="seconds"),
@@ -153,8 +216,9 @@ def create_app(
         dependencies=[Depends(require_auth), Depends(require_vision_rate_limit)],
     )
     async def recognize_cover(image: UploadFile = File(...)) -> dict[str, Any]:
-        raw = await image.read(cfg.max_upload_bytes + 1)
-        mime_type, _ = _validate_image_bytes(raw, cfg.max_upload_bytes)
+        max_upload = runtime_cfg.effective.max_upload_bytes
+        raw = await image.read(max_upload + 1)
+        mime_type, _ = _validate_image_bytes(raw, max_upload)
         try:
             extracted, model_used = await state["litellm"].extract_book_query(raw, mime_type=mime_type)
         except Exception as exc:
@@ -183,13 +247,14 @@ def create_app(
         x_bookledger_schema_version: str | None = Header(default=None),
         x_bookledger_app_version: str | None = Header(default=None),
     ) -> dict[str, Any]:
+        eff = runtime_cfg.effective
         raw = await request.body()
         if not raw:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty backup body.")
-        if len(raw) > cfg.max_backup_bytes:
+        if len(raw) > eff.max_backup_bytes:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Backup exceeds max upload size ({cfg.max_backup_bytes} bytes).",
+                detail=f"Backup exceeds max upload size ({eff.max_backup_bytes} bytes).",
             )
 
         is_encrypted = raw.startswith(ENCRYPTED_BACKUP_MAGIC)
@@ -248,7 +313,7 @@ def create_app(
             book_count=book_count,
             size_bytes=len(raw),
             sha256=digest,
-            max_snapshots=cfg.max_backup_snapshots,
+            max_snapshots=eff.max_backup_snapshots,
         )
         return meta
 
@@ -291,7 +356,7 @@ def create_app(
         if not COVER_KEY_RE.match(cover_key):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid coverKey format.")
         raw = await request.body()
-        content_type, ext = _validate_image_bytes(raw, cfg.max_upload_bytes)
+        content_type, ext = _validate_image_bytes(raw, runtime_cfg.effective.max_upload_bytes)
         filename = f"{cover_key}{ext}"
         dest: Path = db.user_covers_dir(user_id) / filename
         dest.write_bytes(raw)

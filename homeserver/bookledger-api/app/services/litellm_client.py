@@ -51,11 +51,19 @@ class LiteLLMClient:
         base_url: str,
         master_key: str,
         vision_model: str = "book-cover-vision",
+        vision_model_provider: Any = None,
     ) -> None:
         self._http = http_client
         self._base_url = base_url.rstrip("/")
         self._master_key = master_key.strip()
-        self._vision_model = vision_model
+        self._vision_model_static = vision_model
+        self._vision_model_provider = vision_model_provider
+
+    @property
+    def _vision_model(self) -> str:
+        if self._vision_model_provider is not None:
+            return str(self._vision_model_provider()).strip() or self._vision_model_static
+        return self._vision_model_static
 
     @property
     def root_url(self) -> str:

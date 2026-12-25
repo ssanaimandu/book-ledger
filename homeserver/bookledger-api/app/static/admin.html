@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BookLedger 홈서버 관리</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --card: #ffffff;
+      --text: #1b2430;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --ok: #16a34a;
+      --warn: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 60px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 18px; gap: 12px; flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 22px; }
+    h2 { margin: 0 0 12px; font-size: 16px; }
+    .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; margin-bottom: 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px; margin-bottom: 14px;
+    }
+    .stat { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .stat .label { font-size: 12px; color: var(--muted); }
+    .stat .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .badge {
+      display: inline-block; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; background: #e2e8f0; color: #334155;
+    }
+    .badge.ok { background: #dcfce7; color: #166534; }
+    .badge.err { background: #fee2e2; color: #991b1b; }
+    .badge.env { background: #dbeafe; color: #1e40af; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 170px; }
+    label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    input[type="text"], input[type="password"], input[type="number"] {
+      padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+      font-size: 14px; background: #fff; color: var(--text); width: 100%;
+    }
+    button {
+      padding: 9px 14px; border: 1px solid transparent; border-radius: 8px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      background: var(--primary); color: #fff;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.ghost { background: #fff; color: var(--text); border-color: var(--border); }
+    button.ghost:hover { background: #f1f5f9; }
+    button.danger { background: var(--danger); }
+    button.sm { padding: 5px 10px; font-size: 12px; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .table-wrap { overflow-x: auto; }
+    .toast {
+      position: fixed; right: 16px; bottom: 16px; background: #0f172a; color: #fff;
+      padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 50;
+    }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(15,23,42,0.45);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 40;
+    }
+    .modal {
+      background: #fff; border-radius: 12px; max-width: 520px; width: 100%; padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+    }
+    .token-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+      background: #f1f5f9; padding: 10px 12px; border-radius: 8px; word-break: break-all;
+      border: 1px solid var(--border); margin: 10px 0;
+    }
+    .note {
+      font-size: 12px; color: var(--muted); background: #f8fafc;
+      border-left: 3px solid var(--primary); padding: 8px 12px; border-radius: 4px; margin-top: 10px;
+    }
+    .err-text { color: var(--danger); font-size: 13px; margin-top: 8px; }
+    .hidden { display: none !important; }
+    .login-box { max-width: 380px; margin: 80px auto; }
+    .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="loginView" class="card login-box hidden">
+      <h1>BookLedger 관리</h1>
+      <p class="sub">홈서버 관리자 암호를 입력해 주세요.</p>
+      <form id="loginForm" style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
+        <div class="field">
+          <label for="loginPw">관리자 암호</label>
+          <input id="loginPw" type="password" autocomplete="current-password" required />
+        </div>
+        <button type="submit">로그인</button>
+        <div id="loginErr" class="err-text hidden"></div>
+      </form>
+    </div>
+
+    <div id="appView" class="hidden">
+      <header>
+        <div>
+          <h1>BookLedger 홈서버 관리</h1>
+          <p class="sub" id="serverSubtitle">로딩 중...</p>
+        </div>
+        <div class="actions">
+          <button class="ghost" id="refreshBtn">새로고침</button>
+          <button class="ghost" id="logoutBtn">로그아웃</button>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>상태 요약</h2>
+        <div class="grid" id="statsGrid"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>사용자 ID</th><th>백업 수</th><th>총 용량</th><th>최근 백업</th></tr>
+            </thead>
+            <tbody id="backupSummaryBody"></tbody>
+          </table>
+        </div>
+        <div style="margin-top:12px;">
+          <button class="ghost sm" id="clearCacheBtn">ISBN 캐시 비우기</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>가족 개인별 토큰 관리</h2>
+        <p class="sub" style="margin-bottom:12px;">토큰별로 백업/표지 폴더가 완전히 분리됩니다. 도서 검색 캐시와 AI 모델은 함께 공유됩니다.</p>
+        <form id="createUserForm" class="row" style="margin-bottom:16px;">
+          <div class="field">
+            <label for="newUserId">사용자 ID (영문/숫자/_/-)</label>
+            <input id="newUserId" type="text" placeholder="예: wife" pattern="[A-Za-z0-9_-]{1,32}" required />
+          </div>
+          <div class="field">
+            <label for="newUserName">표시 이름</label>
+            <input id="newUserName" type="text" placeholder="예: 아내" maxlength="60" required />
+          </div>
+          <button type="submit">가족 토큰 발급</button>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>이름</th><th>구분</th><th>토큰 앞자리</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr>
+            </thead>
+            <tbody id="usersBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>런타임 환경 설정</h2>
+        <p class="sub" style="margin-bottom:12px;">저장 즉시 적용됩니다 (컨테이너 재시작 불필요). 비밀키는 빈칸으로 두면 기존 값을 유지합니다.</p>
+        <form id="settingsForm">
+          <div class="settings-grid" id="settingsGrid"></div>
+          <div style="margin-top:14px;">
+            <button type="submit">설정 저장</button>
+          </div>
+        </form>
+        <div class="note" id="envOnlyNotice"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="tokenModal">
+    <div class="modal">
+      <h2 id="tokenModalTitle">새 토큰이 발급되었습니다</h2>
+      <p class="sub">보안을 위해 이 창을 닫으면 다시 확인할 수 없습니다. 앱의 <strong>설정 → 홈서버 연동</strong>에 붙여넣어 주세요.</p>
+      <div class="token-box" id="tokenValue"></div>
+      <div class="sub">서버 주소: <strong id="originHint"></strong></div>
+      <div class="actions" style="margin-top:14px; justify-content:flex-end;">
+        <button id="copyTokenBtn">토큰 복사</button>
+        <button class="ghost" id="closeTokenBtn">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const el = (id) => document.getElementById(id);
+    const toast = (msg) => {
+      const t = el("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { t.style.display = "none"; }, 2600);
+    };
+
+    const fmtBytes = (b) => {
+      if (!b) return "0 B";
+      if (b < 1024) return b + " B";
+      if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+      return (b / 1048576).toFixed(2) + " MB";
+    };
+    const fmtTime = (ts) => {
+      if (!ts) return "-";
+      return new Date(ts * 1000).toLocaleString("ko-KR");
+    };
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+      if (res.status === 401 && path !== "/admin/api/login") {
+        showLogin();
+        throw new Error("unauthorized");
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+      return data;
+    }
+
+    function showLogin() {
+      el("appView").classList.add("hidden");
+      el("loginView").classList.remove("hidden");
+    }
+
+    function showApp() {
+      el("loginView").classList.add("hidden");
+      el("appView").classList.remove("hidden");
+    }
+
+    function openTokenModal(title, token) {
+      el("tokenModalTitle").textContent = title;
+      el("tokenValue").textContent = token;
+      el("originHint").textContent = window.location.origin;
+      el("tokenModal").style.display = "flex";
+    }
+
+    function makeCell(text) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      return td;
+    }
+
+    function makeBadge(text, cls) {
+      const s = document.createElement("span");
+      s.className = "badge " + (cls || "");
+      s.textContent = text;
+      return s;
+    }
+
+    async function loadAll() {
+      const [ov, usr, cfg] = await Promise.all([
+        api("/admin/api/overview"),
+        api("/admin/api/users"),
+        api("/admin/api/settings"),
+      ]);
+      showApp();
+
+      el("serverSubtitle").textContent =
+        "버전 v" + ov.version + " · LiteLLM: " + ov.litellm + " · NL API: " + (ov.nlApiConfigured ? "설정됨" : "미설정");
+
+      const statsGrid = el("statsGrid");
+      statsGrid.replaceChildren();
+      [
+        ["LiteLLM 상태", ov.litellm === "reachable" ? "정상" : ov.litellm],
+        ["등록 사용자", (ov.envUserCount + ov.activeDbUserCount) + "명 (DB " + ov.dbUserCount + ")"],
+        ["총 백업 스냅샷", ov.backupCount + "개 (" + fmtBytes(ov.backupTotalBytes) + ")"],
+        ["ISBN 캐시", ov.isbnCacheCount + "건"],
+      ].forEach(([label, val]) => {
+        const d = document.createElement("div");
+        d.className = "stat";
+        const l = document.createElement("div");
+        l.className = "label"; l.textContent = label;
+        const v = document.createElement("div");
+        v.className = "val"; v.textContent = val;
+        d.append(l, v);
+        statsGrid.append(d);
+      });
+
+      const bBody = el("backupSummaryBody");
+      bBody.replaceChildren();
+      if (!ov.backupsByUser.length) {
+        const tr = document.createElement("tr");
+        const td = makeCell("저장된 백업이 아직 없습니다.");
+        td.colSpan = 4; td.style.color = "#64748b";
+        tr.append(td); bBody.append(tr);
+      } else {
+        ov.backupsByUser.forEach((row) => {
+          const tr = document.createElement("tr");
+          tr.append(
+            makeCell(row.userId),
+            makeCell(row.count + "개"),
+            makeCell(fmtBytes(row.totalBytes)),
+            makeCell(fmtTime(row.latestAt))
+          );
+          bBody.append(tr);
+        });
+      }
+
+      const uBody = el("usersBody");
+      uBody.replaceChildren();
+      usr.users.forEach((u) => {
+        const tr = document.createElement("tr");
+        tr.append(makeCell(u.userId), makeCell(u.displayName));
+        const srcTd = document.createElement("td");
+        srcTd.append(makeBadge(u.source === "env" ? ".env" : "웹 관리", u.source === "env" ? "env" : ""));
+        tr.append(srcTd, makeCell(u.tokenPrefix));
+        const stTd = document.createElement("td");
+        stTd.append(makeBadge(u.isActive ? "활성" : "비활성", u.isActive ? "ok" : "err"));
+        tr.append(stTd, makeCell(fmtTime(u.lastUsedAt)));
+
+        const actTd = document.createElement("td");
+        if (u.source === "env") {
+          actTd.textContent = ".env 전용";
+          actTd.style.color = "#64748b";
+        } else {
+          const box = document.createElement("div");
+          box.className = "actions";
+          const toggleBtn = document.createElement("button");
+          toggleBtn.className = "ghost sm";
+          toggleBtn.textContent = u.isActive ? "비활성화" : "활성화";
+          toggleBtn.onclick = async () => {
+            try {
+              await api("/admin/api/users/" + encodeURIComponent(u.userId), {
+                method: "PATCH",
+                body: JSON.stringify({ isActive: !u.isActive }),
+              });
+              toast(u.userId + " 상태를 변경했습니다.");
+              loadAll();
+            } catch (e) { toast(e.message); }
+          };
+          const rotBtn = document.createElement("button");
+          rotBtn.className = "ghost sm";
+          rotBtn.textContent = "재발급";
+          rotBtn.onclick = async () => {
+            if (!confirm(u.userId + " 토큰을 재발급할까요? 기존 토큰은 즉시 만료됩니다.")) return;
+            try {
+              const r = await api("/admin/api/users/" + encodeURIComponent(u.userId) + "/rotate", { method: "POST" });
+              openTokenModal(u.userId + " 새 토큰 발급", r.token);
+              loadAll();
+            } catch (e) { toast(e.message); }
+          };
+          const delBtn = document.createElement("button");
+          delBtn.className = "danger sm";
+          delBtn.textContent = "삭제";
+          delBtn.onclick = async () => {
+            if (!confirm(u.userId + " 계정을 삭제할까요? (기존 백업 파일은 디스크에 유지됩니다.)")) return;
+            try {
+              await api("/admin/api/users/" + encodeURIComponent(u.userId), { method: "DELETE" });
+              toast(u.userId + " 계정을 삭제했습니다.");
+              loadAll();
+            } catch (e) { toast(e.message); }
+          };
+          box.append(toggleBtn, rotBtn, delBtn);
+          actTd.append(box);
+        }
+        tr.append(actTd);
+        uBody.append(tr);
+      });
+
+      const sGrid = el("settingsGrid");
+      sGrid.replaceChildren();
+      const labels = {
+        nl_api_key: ["국립중앙도서관 API 키 (NL_API_KEY)", "password"],
+        google_books_api_key: ["Google Books API 키 (선택)", "password"],
+        litellm_vision_model: ["LiteLLM Vision 모델 별칭", "text"],
+        max_backup_snapshots: ["사용자별 백업 보존 개수", "number"],
+        max_backup_bytes: ["백업 업로드 상한 (Bytes)", "number"],
+        max_upload_bytes: ["표지 이미지 업로드 상한 (Bytes)", "number"],
+        rate_limit_per_min: ["일반 API 분당 제한", "number"],
+        vision_rate_limit_per_min: ["표지 인식 분당 제한", "number"],
+      };
+      Object.entries(labels).forEach(([key, [title, type]]) => {
+        const meta = cfg.settings[key];
+        if (!meta) return;
+        const wrap = document.createElement("div");
+        wrap.className = "field";
+        const lblRow = document.createElement("div");
+        lblRow.style.display = "flex";
+        lblRow.style.justifyContent = "space-between";
+        lblRow.style.alignItems = "center";
+        const lbl = document.createElement("label");
+        lbl.textContent = title;
+        lbl.htmlFor = "cfg_" + key;
+        lblRow.append(lbl);
+        if (meta.overridden) {
+          const rst = document.createElement("button");
+          rst.type = "button";
+          rst.className = "ghost sm";
+          rst.textContent = "기본값";
+          rst.onclick = async () => {
+            try {
+              await api("/admin/api/settings/" + encodeURIComponent(key), { method: "DELETE" });
+              toast(key + " 기본값으로 복원했습니다.");
+              loadAll();
+            } catch (e) { toast(e.message); }
+          };
+          lblRow.append(rst);
+        }
+        const inp = document.createElement("input");
+        inp.id = "cfg_" + key;
+        inp.name = key;
+        inp.type = type;
+        if (meta.isSecret) {
+          inp.placeholder = meta.configured ? ("설정됨 (" + meta.preview + ") — 변경 시 입력") : "미설정";
+        } else {
+          inp.value = meta.value;
+          inp.placeholder = "기본값: " + meta.default;
+        }
+        wrap.append(lblRow, inp);
+        sGrid.append(wrap);
+      });
+      el("envOnlyNotice").textContent = cfg.envOnlyNotice || "";
+    }
+
+    el("loginForm").onsubmit = async (e) => {
+      e.preventDefault();
+      el("loginErr").classList.add("hidden");
+      try {
+        await api("/admin/api/login", {
+          method: "POST",
+          body: JSON.stringify({ password: el("loginPw").value }),
+        });
+        el("loginPw").value = "";
+        await loadAll();
+      } catch (err) {
+        el("loginErr").textContent = err.message;
+        el("loginErr").classList.remove("hidden");
+      }
+    };
+
+    el("logoutBtn").onclick = async () => {
+      await api("/admin/api/logout", { method: "POST" }).catch(() => {});
+      showLogin();
+    };
+    el("refreshBtn").onclick = () => loadAll().then(() => toast("새로고침했습니다.")).catch(() => {});
+
+    el("clearCacheBtn").onclick = async () => {
+      if (!confirm("ISBN 도서 캐시를 모두 비울까요?")) return;
+      try {
+        const r = await api("/admin/api/cache/isbn", { method: "DELETE" });
+        toast("캐시 " + r.removed + "건을 비웠습니다.");
+        loadAll();
+      } catch (e) { toast(e.message); }
+    };
+
+    el("createUserForm").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api("/admin/api/users", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: el("newUserId").value.trim(),
+            displayName: el("newUserName").value.trim(),
+          }),
+        });
+        el("newUserId").value = "";
+        el("newUserName").value = "";
+        openTokenModal(r.user.userId + " (" + r.user.displayName + ") 토큰 발급", r.token);
+        loadAll();
+      } catch (err) { toast(err.message); }
+    };
+
+    el("settingsForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const body = {};
+      new FormData(el("settingsForm")).forEach((val, key) => {
+        if (val !== "") body[key] = val;
+      });
+      try {
+        const r = await api("/admin/api/settings", { method: "PUT", body: JSON.stringify(body) });
+        toast("설정을 저장했습니다 (" + r.updatedKeys.length + "개 항목).");
+        loadAll();
+      } catch (err) { toast(err.message); }
+    };
+
+    el("copyTokenBtn").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(el("tokenValue").textContent);
+        toast("토큰을 클립보드에 복사했습니다.");
+      } catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
+    };
+    el("closeTokenBtn").onclick = () => { el("tokenModal").style.display = "none"; };
+
+    loadAll().catch(() => {});
+  </script>
+</body>
+</html>

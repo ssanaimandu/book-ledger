@@ -352,6 +352,99 @@ class BookLedgerApiTests(unittest.TestCase):
             self.assertTrue((settings.backups_dir / "alice").is_dir())
             self.assertTrue((settings.backups_dir / "bob").is_dir())
 
+    def test_admin_web_ui_users_settings_and_cache(self) -> None:
+        settings = Settings(
+            api_token="default-tok",
+            admin_password="super-secret-admin-pw",
+            nl_api_key="env-nl-key-12345",
+            data_dir=Path(self._tmp.name) / "admin",
+            max_backup_snapshots=10,
+            max_backup_bytes=60_000,
+            rate_limit_per_min=100,
+        )
+        app = create_app(settings=settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        with TestClient(app) as client:
+            # HTML page served
+            page = client.get("/admin")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("text/html", page.headers["content-type"])
+
+            # Protected admin API requires login
+            self.assertEqual(client.get("/admin/api/overview").status_code, 401)
+            self.assertEqual(client.post("/admin/api/login", json={"password": "wrong"}).status_code, 401)
+
+            # Valid login sets HttpOnly cookie
+            login = client.post("/admin/api/login", json={"password": "super-secret-admin-pw"})
+            self.assertEqual(login.status_code, 200)
+            self.assertIn("bl_admin_session", login.cookies)
+
+            # Create family user -> returned token works immediately
+            created = client.post(
+                "/admin/api/users",
+                json={"userId": "wife", "displayName": "아내"},
+            )
+            self.assertEqual(created.status_code, 201)
+            wife_tok = created.json()["token"]
+            wife_h = {"Authorization": f"Bearer {wife_tok}"}
+
+            h = client.get("/api/health", headers=wife_h).json()
+            self.assertTrue(h["authenticated"])
+            self.assertEqual(h["userId"], "wife")
+
+            up = client.post(
+                "/api/backups?mode=manual",
+                headers={**wife_h, "Content-Type": "application/octet-stream", "X-BookLedger-Book-Count": "2"},
+                content=b"BLBK\x01wife-data",
+            )
+            self.assertEqual(up.status_code, 201)
+            self.assertEqual(up.json()["userId"], "wife")
+
+            # Disable user -> token immediately rejected (401)
+            self.assertEqual(client.patch("/admin/api/users/wife", json={"isActive": False}).status_code, 200)
+            self.assertEqual(client.get("/api/backups", headers=wife_h).status_code, 401)
+
+            # Re-enable + rotate -> old token fails, new token works
+            client.patch("/admin/api/users/wife", json={"isActive": True})
+            rotated = client.post("/admin/api/users/wife/rotate")
+            self.assertEqual(rotated.status_code, 200)
+            new_tok = rotated.json()["token"]
+            self.assertEqual(client.get("/api/backups", headers=wife_h).status_code, 401)
+            self.assertEqual(
+                client.get("/api/backups", headers={"Authorization": f"Bearer {new_tok}"}).status_code,
+                200,
+            )
+
+            # Delete user
+            self.assertEqual(client.delete("/admin/api/users/wife").status_code, 200)
+            self.assertEqual(
+                client.get("/api/backups", headers={"Authorization": f"Bearer {new_tok}"}).status_code,
+                401,
+            )
+
+            # Runtime settings override + masking + reset
+            s_get = client.get("/admin/api/settings").json()["settings"]
+            self.assertTrue(s_get["nl_api_key"]["configured"])
+            self.assertNotIn("env-nl-key-12345", s_get["nl_api_key"]["preview"])
+
+            s_put = client.put(
+                "/admin/api/settings",
+                json={"max_backup_snapshots": 5, "nl_api_key": "new-nl-key-99999"},
+            )
+            self.assertEqual(s_put.status_code, 200)
+            updated = s_put.json()["settings"]
+            self.assertEqual(updated["max_backup_snapshots"]["value"], 5)
+            self.assertTrue(updated["max_backup_snapshots"]["overridden"])
+            self.assertTrue(updated["nl_api_key"]["overridden"])
+
+            s_rst = client.delete("/admin/api/settings/max_backup_snapshots")
+            self.assertEqual(s_rst.status_code, 200)
+            self.assertEqual(s_rst.json()["settings"]["max_backup_snapshots"]["value"], 10)
+
+            # Clear ISBN cache works
+            cleared = client.delete("/admin/api/cache/isbn")
+            self.assertEqual(cleared.status_code, 200)
+            self.assertTrue(cleared.json()["ok"])
+
     def test_cover_upload_and_fetch(self) -> None:
         jpg = make_jpeg_bytes()
         with TestClient(self.app) as client:
