@@ -49,7 +49,22 @@ data class BookNote(
     val memoText: String? = null,
     val photoLocalPath: String? = null,
     val createdAt: Long = 0L
-)
+) {
+    val photoPaths: List<String>
+        get() = BookNotePhotoHelper.decode(photoLocalPath)
+}
+
+object BookNotePhotoHelper {
+    fun decode(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun encode(paths: List<String>): String? {
+        val cleaned = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return if (cleaned.isEmpty()) null else cleaned.joinToString("\n")
+    }
+}
 
 data class DueDateAlarmSettings(
     val enabled: Boolean = true,

@@ -12,6 +12,7 @@ import com.bookledger.domain.logic.UrlValidator
 import com.bookledger.domain.model.Book
 import com.bookledger.domain.model.BookLink
 import com.bookledger.domain.model.BookNote
+import com.bookledger.domain.model.BookNotePhotoHelper
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.ReadingSession
@@ -60,7 +61,8 @@ class BookDetailViewModel(
     private val userPreferences: UserPreferencesRepository,
     private val logicalDateProvider: LogicalDateProvider,
     private val coverImageManager: CoverImageManager? = null,
-    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null
+    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null,
+    private val onShelfChanged: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
     private val selectedSessionId = MutableStateFlow<Long?>(null)
@@ -250,12 +252,18 @@ class BookDetailViewModel(
         viewModelScope.launch {
             dueDateAlarmScheduler?.cancelForBook(bookId)
             bookRepository.deleteBook(bookId)
+            onShelfChanged?.let { sync -> launch { sync() } }
             _effects.send(BookDetailUiEffect.BookDeleted)
         }
     }
 
-    fun addNote(pageNumber: Int?, quoteText: String, memoText: String?, photoBytes: ByteArray? = null) {
-        if (quoteText.isBlank() && memoText.isNullOrBlank() && photoBytes == null) {
+    fun addNote(
+        pageNumber: Int?,
+        quoteText: String,
+        memoText: String?,
+        photoBytesList: List<ByteArray> = emptyList()
+    ) {
+        if (quoteText.isBlank() && memoText.isNullOrBlank() && photoBytesList.isEmpty()) {
             viewModelScope.launch {
                 _effects.send(BookDetailUiEffect.ShowSnackbar("사진, 문장 또는 메모 중 하나 이상 입력해 주세요."))
             }
@@ -264,17 +272,19 @@ class BookDetailViewModel(
         viewModelScope.launch {
             runCatching {
                 val noteUuid = UUID.randomUUID().toString()
-                val savedPhotoPath = if (photoBytes != null && coverImageManager != null) {
-                    coverImageManager.saveNotePhotoFromBytes(noteUuid, photoBytes)
+                val savedPaths = if (photoBytesList.isNotEmpty() && coverImageManager != null) {
+                    photoBytesList.mapIndexedNotNull { idx, bytes ->
+                        coverImageManager.saveNotePhotoFromBytes("${noteUuid}_$idx", bytes)
+                    }
                 } else {
-                    null
+                    emptyList()
                 }
                 bookRepository.addNote(
                     bookId = bookId,
                     pageNumber = pageNumber,
                     quoteText = quoteText,
                     memoText = memoText,
-                    photoLocalPath = savedPhotoPath,
+                    photoLocalPath = BookNotePhotoHelper.encode(savedPaths),
                     noteUuid = noteUuid
                 )
             }.fold(

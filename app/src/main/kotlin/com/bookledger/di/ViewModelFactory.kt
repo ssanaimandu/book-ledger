@@ -41,6 +41,21 @@ class BookLedgerViewModelFactory(
                         result
                     }
                 }
+            },
+            familyOwnerLookup = { isbn13 ->
+                val cfg = container.userPreferences.getHomeServerConfig()
+                if (!cfg.isConfigured || !container.homeServerCircuitBreaker.allowRequest()) {
+                    emptyList()
+                } else {
+                    val result = container.homeServerClient.lookupFamilyOwners(isbn13)
+                    if (result.isSuccess) {
+                        container.homeServerCircuitBreaker.recordSuccess()
+                        result.getOrDefault(emptyList())
+                    } else {
+                        result.exceptionOrNull()?.let(container.homeServerCircuitBreaker::recordThrowable)
+                        emptyList()
+                    }
+                }
             }
         ) as T
 
@@ -53,7 +68,8 @@ class BookLedgerViewModelFactory(
             editingBookId = bookId,
             prefillIsbn = prefillIsbn,
             pendingBookPrefill = container.pendingBookPrefill,
-            dueDateAlarmScheduler = container.dueDateAlarmScheduler
+            dueDateAlarmScheduler = container.dueDateAlarmScheduler,
+            onShelfChanged = { container.syncFamilyShelfSafely() }
         ) as T
 
         modelClass.isAssignableFrom(BookDetailViewModel::class.java) -> BookDetailViewModel(
@@ -62,7 +78,8 @@ class BookLedgerViewModelFactory(
             userPreferences = container.userPreferences,
             logicalDateProvider = container.logicalDateProvider,
             coverImageManager = container.coverImageManager,
-            dueDateAlarmScheduler = container.dueDateAlarmScheduler
+            dueDateAlarmScheduler = container.dueDateAlarmScheduler,
+            onShelfChanged = { container.syncFamilyShelfSafely() }
         ) as T
 
         modelClass.isAssignableFrom(StatsViewModel::class.java) -> StatsViewModel(
@@ -80,7 +97,8 @@ class BookLedgerViewModelFactory(
             homeServerCircuitBreaker = container.homeServerCircuitBreaker,
             homeServerBackupSyncManager = container.homeServerBackupSyncManager,
             bookRepository = container.bookRepository,
-            dueDateAlarmScheduler = container.dueDateAlarmScheduler
+            dueDateAlarmScheduler = container.dueDateAlarmScheduler,
+            onShelfChanged = { container.syncFamilyShelfSafely() }
         ) as T
 
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

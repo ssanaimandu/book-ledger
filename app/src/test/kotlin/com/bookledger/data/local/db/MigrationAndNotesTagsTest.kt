@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.bookledger.data.backup.BackupManager
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.domain.model.BookLink
+import com.bookledger.domain.model.BookNotePhotoHelper
 import com.bookledger.domain.model.BookSource
 import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.SessionStatus
@@ -138,5 +139,38 @@ class MigrationAndNotesTagsTest {
         assertEquals(88, restoredNote.pageNumber)
         assertEquals("", restoredNote.quoteText)
         assertEquals("covers/note_abc.webp", restoredNote.photoLocalPath)
+    }
+
+    @Test
+    fun multiPhotoHelperEncodesDecodesAndPersists() = runTest {
+        val encoded = BookNotePhotoHelper.encode(listOf("covers/n_0.webp", "covers/n_1.webp", "covers/n_0.webp", " "))
+        assertEquals("covers/n_0.webp\ncovers/n_1.webp", encoded)
+        assertEquals(listOf("covers/n_0.webp", "covers/n_1.webp"), BookNotePhotoHelper.decode(encoded))
+
+        val bookId = repository.createBookWithInitialSession(
+            isbn13 = "9788960532403",
+            title = "토지",
+            subtitle = null,
+            author = "박경리",
+            publisher = null,
+            pubYear = null,
+            rawCategory = null,
+            categoryL1 = "문학",
+            categoryL2 = null,
+            totalPages = 400,
+            coverUrl = null,
+            source = BookSource.MANUAL,
+            initialStatus = SessionStatus.READING,
+            links = emptyList()
+        )
+        repository.addNote(
+            bookId = bookId,
+            pageNumber = 12,
+            quoteText = "여러 장 테스트",
+            memoText = null,
+            photoLocalPath = encoded
+        )
+        val note = repository.observeNotes(bookId).first().single()
+        assertEquals(listOf("covers/n_0.webp", "covers/n_1.webp"), note.photoPaths)
     }
 }

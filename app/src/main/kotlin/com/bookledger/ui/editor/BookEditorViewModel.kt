@@ -72,7 +72,8 @@ class BookEditorViewModel(
     private val editingBookId: Long?,
     private val prefillIsbn: String?,
     private val pendingBookPrefill: MutableStateFlow<BookMetadata?>? = null,
-    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null
+    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null,
+    private val onShelfChanged: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BookEditorUiState(isEditing = editingBookId != null))
@@ -413,6 +414,7 @@ class BookEditorViewModel(
                             scheduler.scheduleForBook(savedBook, alarmSettings)
                         }
                     }
+                    onShelfChanged?.let { sync -> launch { sync() } }
                     _uiState.update { it.copy(isSaving = false) }
                     _effects.send(BookEditorUiEffect.Saved(savedId))
                 },

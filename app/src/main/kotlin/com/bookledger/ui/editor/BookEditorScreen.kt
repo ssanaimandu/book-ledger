@@ -75,6 +75,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import com.bookledger.ui.components.BookCoverImage
 import com.bookledger.ui.components.PageNumberOcr
+import com.bookledger.ui.components.PhotoEditorDialog
 import com.bookledger.ui.components.TempCaptureFile
 import com.bookledger.ui.components.displayLabel
 import com.bookledger.ui.scanner.ImageResizeUtil
@@ -98,6 +99,7 @@ fun BookEditorScreen(
     var pendingCapture by remember { mutableStateOf<TempCaptureFile?>(null) }
     var pendingCoverCapture by remember { mutableStateOf<TempCaptureFile?>(null) }
     var showCoverOptionsDialog by remember { mutableStateOf(false) }
+    var editingCoverBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     val takeCoverPhoto = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -112,8 +114,7 @@ fun BookEditorScreen(
             val bytes = ImageResizeUtil.loadAndCompressJpeg(context, capture.uri)
             capture.file.delete()
             if (bytes != null) {
-                viewModel.setCustomCover(bytes)
-                snackbarHostState.showSnackbar("표지 이미지를 변경했습니다.")
+                editingCoverBytes = bytes
             }
         }
     }
@@ -125,11 +126,27 @@ fun BookEditorScreen(
             scope.launch {
                 val bytes = ImageResizeUtil.loadAndCompressJpeg(context, uri)
                 if (bytes != null) {
-                    viewModel.setCustomCover(bytes)
-                    snackbarHostState.showSnackbar("표지 이미지를 변경했습니다.")
+                    editingCoverBytes = bytes
                 }
             }
         }
+    }
+
+    editingCoverBytes?.let { rawCover ->
+        PhotoEditorDialog(
+            imageBytes = rawCover,
+            title = "책 표지 편집",
+            enableHighlighter = false,
+            initialBookAspect = true,
+            onDismiss = { editingCoverBytes = null },
+            onConfirm = { edited ->
+                editingCoverBytes = null
+                viewModel.setCustomCover(edited)
+                scope.launch {
+                    snackbarHostState.showSnackbar("표지 이미지를 변경했습니다.")
+                }
+            }
+        )
     }
 
     val launchCoverCamera = {

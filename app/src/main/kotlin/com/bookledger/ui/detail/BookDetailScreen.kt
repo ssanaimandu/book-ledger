@@ -1,12 +1,21 @@
 package com.bookledger.ui.detail
 
 import android.Manifest
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,12 +39,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -68,12 +82,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -83,6 +101,7 @@ import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.SessionStatus
 import com.bookledger.ui.components.BookCoverImage
 import com.bookledger.ui.components.PageNumberOcr
+import com.bookledger.ui.components.PhotoEditorDialog
 import com.bookledger.ui.components.QuickLogBottomSheet
 import com.bookledger.ui.components.StatusBadge
 import com.bookledger.ui.components.TempCaptureFile
@@ -110,6 +129,7 @@ fun BookDetailScreen(
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var totalPagesPrompt by remember { mutableStateOf<Int?>(null) }
     var donePrompt by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
@@ -432,7 +452,8 @@ fun BookDetailScreen(
                 items(state.notes, key = { "note_${it.id}" }) { note ->
                     NoteRowCard(
                         note = note,
-                        onDelete = { viewModel.deleteNote(note.id) }
+                        onDelete = { viewModel.deleteNote(note.id) },
+                        onMessage = { msg -> uiScope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
                 }
             }
@@ -554,8 +575,8 @@ fun BookDetailScreen(
         AddNotePhotoDialog(
             defaultPage = session?.currentPage?.takeIf { it > 0 }?.toString().orEmpty(),
             onDismiss = { showAddNoteDialog = false },
-            onSave = { pageNum, quote, memo, photoBytes ->
-                viewModel.addNote(pageNum, quote, memo, photoBytes)
+            onSave = { pageNum, quote, memo, photoBytesList ->
+                viewModel.addNote(pageNum, quote, memo, photoBytesList)
                 showAddNoteDialog = false
             }
         )
@@ -565,14 +586,16 @@ fun BookDetailScreen(
 @Composable
 private fun NoteRowCard(
     note: BookNote,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val photoFile = remember(note.photoLocalPath) {
-        note.photoLocalPath?.takeIf { it.isNotBlank() }?.let { File(context.filesDir, it) }
-            ?.takeIf { it.exists() }
+    val photoFiles = remember(note.photoLocalPath) {
+        note.photoPaths.mapNotNull { rel ->
+            File(context.filesDir, rel).takeIf { it.exists() }
+        }
     }
-    var showFullPhoto by remember { mutableStateOf(false) }
+    var viewerInitialIndex by remember { mutableStateOf<Int?>(null) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -590,17 +613,55 @@ private fun NoteRowCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                if (photoFile != null) {
+                if (photoFiles.size == 1) {
                     AsyncImage(
-                        model = photoFile,
+                        model = photoFiles.first(),
                         contentDescription = "하이라이트 사진",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(160.dp)
+                            .height(170.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { showFullPhoto = true }
+                            .clickable { viewerInitialIndex = 0 }
                     )
+                } else if (photoFiles.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        photoFiles.forEachIndexed { idx, file ->
+                            Box(
+                                modifier = Modifier
+                                    .width(148.dp)
+                                    .height(148.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { viewerInitialIndex = idx }
+                            ) {
+                                AsyncImage(
+                                    model = file,
+                                    contentDescription = "하이라이트 사진 ${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}/${photoFiles.size}",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 if (note.quoteText.isNotBlank()) {
                     Text(
@@ -623,35 +684,210 @@ private fun NoteRowCard(
         }
     }
 
-    if (showFullPhoto && photoFile != null) {
-        Dialog(onDismissRequest = { showFullPhoto = false }) {
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-                Box {
-                    AsyncImage(
-                        model = photoFile,
-                        contentDescription = "하이라이트 사진 확대",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
-                    )
-                    IconButton(
-                        onClick = { showFullPhoto = false },
-                        modifier = Modifier.align(Alignment.TopEnd)
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "닫기")
+    viewerInitialIndex?.let { startIdx ->
+        HighlightPhotoViewerDialog(
+            photoFiles = photoFiles,
+            initialIndex = startIdx,
+            onDismiss = { viewerInitialIndex = null },
+            onSavedMessage = onMessage
+        )
+    }
+}
+
+@Composable
+private fun HighlightPhotoViewerDialog(
+    photoFiles: List<File>,
+    initialIndex: Int,
+    onDismiss: () -> Unit,
+    onSavedMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var currentIndex by remember(photoFiles) { mutableStateOf(initialIndex.coerceIn(0, (photoFiles.size - 1).coerceAtLeast(0))) }
+    var scale by remember(currentIndex) { mutableStateOf(1f) }
+    var offsetX by remember(currentIndex) { mutableStateOf(0f) }
+    var offsetY by remember(currentIndex) { mutableStateOf(0f) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    val activeFile = photoFiles.getOrNull(currentIndex) ?: return
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.96f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(currentIndex) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            scale = newScale
+                            if (newScale > 1f) {
+                                val maxX = (newScale - 1f) * size.width * 0.5f
+                                val maxY = (newScale - 1f) * size.height * 0.5f
+                                offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
+                                offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = activeFile,
+                    contentDescription = "하이라이트 사진 확대",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offsetX
+                            translationY = offsetY
+                        }
+                )
+            }
+
+            // Top controls: index, zoom buttons, download, close
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (photoFiles.size > 1) "${currentIndex + 1} / ${photoFiles.size}" else "사진 보기",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        val next = (scale - 0.75f).coerceAtLeast(1f)
+                        scale = next
+                        if (next == 1f) { offsetX = 0f; offsetY = 0f }
+                    }) {
+                        Icon(Icons.Outlined.ZoomOut, contentDescription = "축소", tint = Color.White)
                     }
+                    TextButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f }) {
+                        Text("${(scale * 100).toInt()}%", color = Color.White)
+                    }
+                    IconButton(onClick = { scale = (scale + 0.75f).coerceAtMost(5f) }) {
+                        Icon(Icons.Outlined.ZoomIn, contentDescription = "확대", tint = Color.White)
+                    }
+                    IconButton(onClick = {
+                        scope.launch {
+                            val ok = saveImageFileToGallery(context, activeFile)
+                            val msg = if (ok) "갤러리(Pictures/BookLedger)에 저장했습니다." else "사진 저장에 실패했습니다."
+                            statusText = msg
+                            onSavedMessage(msg)
+                        }
+                    }) {
+                        Icon(Icons.Outlined.Download, contentDescription = "갤러리에 저장", tint = Color.White)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Outlined.Close, contentDescription = "닫기", tint = Color.White)
+                    }
+                }
+            }
+
+            if (photoFiles.size > 1) {
+                IconButton(
+                    onClick = { currentIndex = (currentIndex - 1).coerceAtLeast(0) },
+                    enabled = currentIndex > 0,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                ) {
+                    Icon(
+                        Icons.Outlined.ChevronLeft,
+                        contentDescription = "이전 사진",
+                        tint = if (currentIndex > 0) Color.White else Color.Gray
+                    )
+                }
+                IconButton(
+                    onClick = { currentIndex = (currentIndex + 1).coerceAtMost(photoFiles.lastIndex) },
+                    enabled = currentIndex < photoFiles.lastIndex,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                ) {
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = "다음 사진",
+                        tint = if (currentIndex < photoFiles.lastIndex) Color.White else Color.Gray
+                    )
+                }
+            }
+
+            statusText?.let { msg ->
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 24.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
                 }
             }
         }
     }
 }
 
+private suspend fun saveImageFileToGallery(context: Context, sourceFile: File): Boolean =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath) ?: return@withContext false
+            val fileName = "BookLedger_${System.currentTimeMillis()}.jpg"
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/BookLedger")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext false
+            resolver.openOutputStream(uri)?.use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) {
+                    throw IllegalStateException("compress failed")
+                }
+            } ?: return@withContext false
+            bitmap.recycle()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
 @Composable
 private fun AddNotePhotoDialog(
     defaultPage: String,
     onDismiss: () -> Unit,
-    onSave: (pageNumber: Int?, quoteText: String, memoText: String?, photoBytes: ByteArray?) -> Unit
+    onSave: (pageNumber: Int?, quoteText: String, memoText: String?, photoBytesList: List<ByteArray>) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -659,7 +895,8 @@ private fun AddNotePhotoDialog(
     var pageText by remember { mutableStateOf(defaultPage) }
     var quoteText by remember { mutableStateOf("") }
     var memoText by remember { mutableStateOf("") }
-    var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var photoBytesList by remember { mutableStateOf<List<ByteArray>>(emptyList()) }
+    var editingPhotoIndex by remember { mutableStateOf<Int?>(null) }
     var photoHint by remember { mutableStateOf<String?>(null) }
     var pendingCapture by remember { mutableStateOf<TempCaptureFile?>(null) }
 
@@ -677,27 +914,31 @@ private fun AddNotePhotoDialog(
                 runCatching { capture.file.readBytes() }.getOrNull().also { capture.file.delete() }
             }
             if (bytes != null) {
-                photoBytes = bytes
-                photoHint = "사진이 첨부되었습니다. 문자 인식 없이 원본 이미지로 저장됩니다."
+                val updated = photoBytesList + bytes
+                photoBytesList = updated
+                editingPhotoIndex = updated.lastIndex
+                photoHint = "사진 ${updated.size}장이 첨부되었습니다. 추가 촬영/편집이 가능합니다."
             } else {
                 photoHint = "사진을 불러오지 못했습니다."
             }
         }
     }
 
-    val pickGalleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val pickGalleryMultipleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            val added = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                }
             }
-            if (bytes != null) {
-                photoBytes = bytes
-                photoHint = "갤러리 사진이 첨부되었습니다."
+            if (added.isNotEmpty()) {
+                photoBytesList = photoBytesList + added
+                photoHint = "사진 ${added.size}장을 추가했습니다 (총 ${photoBytesList.size}장)."
             } else {
-                photoHint = "사진을 불러오지 못했습니다."
+                photoHint = "선택한 사진을 불러오지 못했습니다."
             }
         }
     }
@@ -714,7 +955,7 @@ private fun AddNotePhotoDialog(
         if (granted) launchCamera() else photoHint = "카메라 권한이 거부되었습니다."
     }
 
-    val canSave = photoBytes != null || quoteText.isNotBlank() || memoText.isNotBlank()
+    val canSave = photoBytesList.isNotEmpty() || quoteText.isNotBlank() || memoText.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -746,34 +987,77 @@ private fun AddNotePhotoDialog(
                     ) {
                         Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("촬영")
+                        Text("촬영 추가")
                     }
                     OutlinedButton(
-                        onClick = { pickGalleryLauncher.launch("image/*") },
+                        onClick = { pickGalleryMultipleLauncher.launch("image/*") },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("갤러리")
+                        Text("갤러리 다중선택")
                     }
                 }
 
-                photoBytes?.let { bytes ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        AsyncImage(
-                            model = bytes,
-                            contentDescription = "첨부 사진 미리보기",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(140.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                        )
-                        IconButton(
-                            onClick = { photoBytes = null; photoHint = null },
-                            modifier = Modifier.align(Alignment.TopEnd)
-                        ) {
-                            Icon(Icons.Outlined.Close, contentDescription = "사진 제거")
+                if (photoBytesList.isNotEmpty()) {
+                    Text(
+                        "첨부 사진 ${photoBytesList.size}장",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        photoBytesList.forEachIndexed { idx, bytes ->
+                            Box(
+                                modifier = Modifier
+                                    .width(108.dp)
+                                    .height(108.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            ) {
+                                AsyncImage(
+                                    model = bytes,
+                                    contentDescription = "첨부 사진 ${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                IconButton(
+                                    onClick = { editingPhotoIndex = idx },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(2.dp)
+                                        .size(26.dp)
+                                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Edit,
+                                        contentDescription = "사진 편집",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        photoBytesList = photoBytesList.filterIndexed { i, _ -> i != idx }
+                                        photoHint = if (photoBytesList.isEmpty()) null else "총 ${photoBytesList.size}장 첨부됨"
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .size(26.dp)
+                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "사진 제거",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -802,7 +1086,7 @@ private fun AddNotePhotoDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(pageText.toIntOrNull(), quoteText, memoText, photoBytes) },
+                onClick = { onSave(pageText.toIntOrNull(), quoteText, memoText, photoBytesList) },
                 enabled = canSave
             ) { Text("저장") }
         },
@@ -810,6 +1094,23 @@ private fun AddNotePhotoDialog(
             TextButton(onClick = onDismiss) { Text("취소") }
         }
     )
+
+    editingPhotoIndex?.let { targetIdx ->
+        val targetBytes = photoBytesList.getOrNull(targetIdx)
+        if (targetBytes != null) {
+            PhotoEditorDialog(
+                imageBytes = targetBytes,
+                title = "하이라이트 편집 (${targetIdx + 1}/${photoBytesList.size})",
+                enableHighlighter = true,
+                initialBookAspect = false,
+                onDismiss = { editingPhotoIndex = null },
+                onConfirm = { edited ->
+                    photoBytesList = photoBytesList.mapIndexed { i, b -> if (i == targetIdx) edited else b }
+                    editingPhotoIndex = null
+                }
+            )
+        }
+    }
 }
 
 @Composable

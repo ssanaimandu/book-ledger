@@ -111,6 +111,15 @@ class Database:
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY(user_id, year_month)
             );
+
+            CREATE TABLE IF NOT EXISTS family_shelf_items (
+                user_id TEXT NOT NULL,
+                isbn13 TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(user_id, isbn13)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_family_shelf_isbn ON family_shelf_items(isbn13);
             """
         )
         await self._migrate_user_id_columns(conn)
@@ -847,3 +856,49 @@ class Database:
         )
         await self.conn.commit()
         return now
+
+    # --- N1: Family shared shelf (ISBN + owner only, no ratings) ---
+
+    async def replace_family_shelf(self, user_id: str, isbn13_list: list[str]) -> int:
+        now = int(time.time())
+        deduped = list(dict.fromkeys(isbn13_list))
+        await self.conn.execute("DELETE FROM family_shelf_items WHERE user_id = ?", (user_id,))
+        if deduped:
+            await self.conn.executemany(
+                "INSERT INTO family_shelf_items (user_id, isbn13, updated_at) VALUES (?, ?, ?)",
+                [(user_id, isbn, now) for isbn in deduped],
+            )
+        await self.conn.commit()
+        return len(deduped)
+
+    async def find_family_owners_by_isbn(
+        self, isbn13: str, exclude_user_id: str | None = None
+    ) -> list[dict[str, str]]:
+        if exclude_user_id:
+            query = """
+                SELECT f.user_id, u.display_name
+                FROM family_shelf_items f
+                LEFT JOIN users u ON u.user_id = f.user_id
+                WHERE f.isbn13 = ? AND f.user_id != ?
+                ORDER BY f.updated_at ASC, f.user_id ASC
+            """
+            params: tuple[Any, ...] = (isbn13, exclude_user_id)
+        else:
+            query = """
+                SELECT f.user_id, u.display_name
+                FROM family_shelf_items f
+                LEFT JOIN users u ON u.user_id = f.user_id
+                WHERE f.isbn13 = ?
+                ORDER BY f.updated_at ASC, f.user_id ASC
+            """
+            params = (isbn13,)
+        async with self.conn.execute(query, params) as cur:
+            rows = await cur.fetchall()
+        results: list[dict[str, str]] = []
+        for row in rows:
+            uid = str(row["user_id"])
+            display = str(row["display_name"] or "").strip()
+            if not display:
+                display = "기본 관리자" if uid == "default" else uid
+            results.append({"userId": uid, "displayName": display})
+        return results

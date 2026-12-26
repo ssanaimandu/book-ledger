@@ -136,11 +136,15 @@ class BookRepository(
     suspend fun deleteNote(noteId: Long) {
         val existing = database.bookNoteDao().findById(noteId)
         database.bookNoteDao().deleteById(noteId)
-        existing?.photoLocalPath?.let { coverImageManager?.deleteCover(it) }
+        com.bookledger.domain.model.BookNotePhotoHelper.decode(existing?.photoLocalPath)
+            .forEach { path -> coverImageManager?.deleteCover(path) }
     }
 
     suspend fun findBooksWithDueDate(): List<Book> =
         database.bookDao().findBooksWithDueDate().map { it.toDomain() }
+
+    suspend fun findAllIsbn13(): List<String> =
+        database.bookDao().findAllIsbn13()
 
     suspend fun findBook(bookId: Long): Book? = database.bookDao().findById(bookId)?.toDomain()
 

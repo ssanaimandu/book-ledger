@@ -26,6 +26,9 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE due_date IS NOT NULL AND due_date != ''")
     suspend fun findBooksWithDueDate(): List<BookEntity>
 
+    @Query("SELECT DISTINCT isbn13 FROM books WHERE isbn13 IS NOT NULL AND isbn13 != ''")
+    suspend fun findAllIsbn13(): List<String>
+
     @Query("SELECT * FROM books WHERE isbn13 = :isbn13 LIMIT 1")
     suspend fun findByIsbn13(isbn13: String): BookEntity?
 

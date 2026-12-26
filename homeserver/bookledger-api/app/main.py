@@ -53,6 +53,10 @@ class GoogleAuthRequest(BaseModel):
     idToken: str = Field(..., min_length=20, max_length=8192)
 
 
+class FamilyShelfSyncRequest(BaseModel):
+    isbns: list[str] = Field(default_factory=list, max_length=5000)
+
+
 class MonthlyReportRequest(BaseModel):
     yearMonth: str = Field(..., min_length=7, max_length=7)
     totalPages: int = Field(0, ge=0)
@@ -339,6 +343,37 @@ def create_app(
             "userId": user_id,
             "nlApiKey": eff.nl_api_key,
         }
+
+    @app.put("/api/family/shelf")
+    async def sync_family_shelf(
+        request: Request,
+        body: FamilyShelfSyncRequest,
+        user_id: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in body.isbns:
+            isbn13 = normalize_isbn13(raw)
+            if isbn13 and isbn13 not in seen:
+                seen.add(isbn13)
+                normalized.append(isbn13)
+        count = await db.replace_family_shelf(user_id, normalized)
+        request.state.log_detail = f"shelf:{count}"
+        return {"userId": user_id, "count": count}
+
+    @app.get("/api/family/shelf/isbn/{isbn}")
+    async def lookup_family_owners(
+        isbn: str,
+        user_id: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        isbn13 = normalize_isbn13(isbn)
+        if not isbn13:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid ISBN. Provide a 10- or 13-digit ISBN.",
+            )
+        owners = await db.find_family_owners_by_isbn(isbn13, exclude_user_id=user_id)
+        return {"isbn13": isbn13, "owners": owners}
 
     @app.get("/api/books/isbn/{isbn}", dependencies=[Depends(require_auth)])
     async def get_book_by_isbn(request: Request, isbn: str) -> dict[str, Any]:

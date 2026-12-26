@@ -58,7 +58,8 @@ class SettingsViewModel(
     private val homeServerCircuitBreaker: HomeServerCircuitBreaker? = null,
     private val homeServerBackupSyncManager: HomeServerBackupSyncManager? = null,
     private val bookRepository: BookRepository? = null,
-    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null
+    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null,
+    private val onShelfChanged: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -164,6 +165,7 @@ class SettingsViewModel(
                         ""
                     }
                     val msg = "Google 로그인 완료 (${res.displayName} · ${res.email})$syncText"
+                    onShelfChanged?.let { sync -> launch { sync() } }
                     _uiState.update {
                         it.copy(
                             isSigningInWithGoogle = false,
@@ -330,6 +332,7 @@ class SettingsViewModel(
                         if (!summary.wasEncrypted) add("기존 평문 백업")
                     }.joinToString(", ")
                     rescheduleDueDateAlarms(userPreferences.getDueDateAlarmSettings())
+                    onShelfChanged?.let { sync -> launch { sync() } }
                     val suffix = if (extra.isNotEmpty()) " ($extra)" else ""
                     _effects.send(
                         SettingsUiEffect.ShowSnackbar(

@@ -123,4 +123,36 @@ class HomeServerReportAndSnapshotsTest {
         assertTrue(errRes.isFailure)
         assertTrue(errRes.exceptionOrNull()?.message?.contains("등록되지 않은 Google 계정") == true)
     }
+
+    @Test
+    fun syncsFamilyShelfAndLooksUpOwners() = runTest {
+        val engine = MockEngine { req ->
+            when (req.url.encodedPath) {
+                "/api/family/shelf" -> respond(
+                    content = """{"userId":"default","count":2}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "/api/family/shelf/isbn/9788966260959" -> respond(
+                    content = """{"isbn13":"9788966260959","owners":[{"userId":"wife","displayName":"아내"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+        val client = HomeServerClient(
+            httpClient = HttpClient(engine),
+            visionHttpClient = HttpClient(engine),
+            configProvider = { cfg }
+        )
+
+        val syncRes = client.syncFamilyShelf(listOf("9788966260959", "9788960532403"))
+        assertTrue(syncRes.isSuccess)
+        assertEquals(2, syncRes.getOrThrow().count)
+
+        val ownersRes = client.lookupFamilyOwners("9788966260959")
+        assertTrue(ownersRes.isSuccess)
+        assertEquals("아내", ownersRes.getOrThrow().single().displayName)
+    }
 }

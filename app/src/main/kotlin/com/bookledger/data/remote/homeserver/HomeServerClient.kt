@@ -9,6 +9,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -90,6 +91,31 @@ class HomeServerClient(
             )
         }
         json.decodeFromString(GoogleAuthResponseDto.serializer(), response.bodyAsText())
+    }
+
+    suspend fun syncFamilyShelf(isbns: List<String>): Result<FamilyShelfSyncResponseDto> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = httpClient.put("${cfg.normalizedBaseUrl}/api/family/shelf") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    FamilyShelfSyncRequestDto.serializer(),
+                    FamilyShelfSyncRequestDto(isbns = isbns.distinct())
+                )
+            )
+        }
+        ensureSuccess(response)
+        json.decodeFromString(FamilyShelfSyncResponseDto.serializer(), response.bodyAsText())
+    }
+
+    suspend fun lookupFamilyOwners(isbn13: String): Result<List<FamilyOwnerDto>> = runCatching {
+        val cfg = requireConfiguredConfig()
+        val response = httpClient.get("${cfg.normalizedBaseUrl}/api/family/shelf/isbn/$isbn13") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+        }
+        ensureSuccess(response)
+        json.decodeFromString(FamilyIsbnLookupResponseDto.serializer(), response.bodyAsText()).owners
     }
 
     suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = runCatching {

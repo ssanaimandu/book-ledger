@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
             val settings = appContainer.userPreferences.getDueDateAlarmSettings()
             val books = appContainer.bookRepository.findBooksWithDueDate()
             appContainer.dueDateAlarmScheduler.rescheduleAll(books, settings)
+            appContainer.syncFamilyShelfSafely()
         }
 
         setContent {

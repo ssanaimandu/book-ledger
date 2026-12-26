@@ -2,6 +2,7 @@ package com.bookledger.ui.scanner
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bookledger.data.remote.homeserver.FamilyOwnerDto
 import com.bookledger.data.remote.homeserver.HomeServerCoverResult
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.DuplicateBookInfo
@@ -28,6 +29,11 @@ sealed interface ScanState {
     data class SearchingCandidates(val queryText: String) : ScanState
     data class Candidates(val queryText: String, val items: List<BookMetadata>) : ScanState
     data class Duplicate(val info: DuplicateBookInfo) : ScanState
+    data class FamilyOwned(
+        val isbn13: String,
+        val owners: List<FamilyOwnerDto>,
+        val pendingMetadata: BookMetadata? = null
+    ) : ScanState
     data class Error(val isbn13: String? = null, val message: String) : ScanState
 }
 
@@ -49,7 +55,8 @@ class ScannerViewModel(
     private val onDeviceCoverOcr: OnDeviceCoverOcr,
     private val pendingBookPrefill: MutableStateFlow<BookMetadata?>,
     private val queryRefiner: QueryRefiner = DefaultHeuristicQueryRefiner(),
-    private val homeServerCoverPipeline: (suspend (ByteArray) -> Result<HomeServerCoverResult>?)? = null
+    private val homeServerCoverPipeline: (suspend (ByteArray) -> Result<HomeServerCoverResult>?)? = null,
+    private val familyOwnerLookup: (suspend (String) -> List<FamilyOwnerDto>)? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScannerUiState())
@@ -112,23 +119,47 @@ class ScannerViewModel(
                 return@launch
             }
 
-            val lookup = bookLookupDataSource.findByIsbn(isbn13)
-            lookup.fold(
-                onSuccess = {
-                    _effects.send(ScannerUiEffect.NavigateToEditor(isbn13))
-                    resetToScanning()
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            scanState = ScanState.Error(
-                                isbn13 = isbn13,
-                                message = error.message ?: "도서 정보를 불러오지 못했습니다."
-                            )
+            val owners = runCatching { familyOwnerLookup?.invoke(isbn13).orEmpty() }.getOrDefault(emptyList())
+            if (owners.isNotEmpty()) {
+                _uiState.update { it.copy(scanState = ScanState.FamilyOwned(isbn13 = isbn13, owners = owners)) }
+                return@launch
+            }
+
+            continueResolveIsbn(isbn13)
+        }
+    }
+
+    private suspend fun continueResolveIsbn(isbn13: String) {
+        val lookup = bookLookupDataSource.findByIsbn(isbn13)
+        lookup.fold(
+            onSuccess = {
+                _effects.send(ScannerUiEffect.NavigateToEditor(isbn13))
+                resetToScanning()
+            },
+            onFailure = { error ->
+                _uiState.update {
+                    it.copy(
+                        scanState = ScanState.Error(
+                            isbn13 = isbn13,
+                            message = error.message ?: "도서 정보를 불러오지 못했습니다."
                         )
-                    }
+                    )
                 }
-            )
+            }
+        )
+    }
+
+    fun proceedDespiteFamilyOwned() {
+        val current = _uiState.value.scanState as? ScanState.FamilyOwned ?: return
+        viewModelScope.launch {
+            if (current.pendingMetadata != null) {
+                pendingBookPrefill.value = current.pendingMetadata
+                _effects.send(ScannerUiEffect.NavigateToEditor(current.isbn13))
+                resetToScanning()
+            } else {
+                _uiState.update { it.copy(scanState = ScanState.Fetching(current.isbn13)) }
+                continueResolveIsbn(current.isbn13)
+            }
         }
     }
 
@@ -229,6 +260,19 @@ class ScannerViewModel(
                 val duplicate = bookRepository.findDuplicateByIsbn13(isbn)
                 if (duplicate != null) {
                     _uiState.update { it.copy(scanState = ScanState.Duplicate(duplicate)) }
+                    return@launch
+                }
+                val owners = runCatching { familyOwnerLookup?.invoke(isbn).orEmpty() }.getOrDefault(emptyList())
+                if (owners.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            scanState = ScanState.FamilyOwned(
+                                isbn13 = isbn,
+                                owners = owners,
+                                pendingMetadata = metadata
+                            )
+                        )
+                    }
                     return@launch
                 }
                 pendingBookPrefill.value = metadata

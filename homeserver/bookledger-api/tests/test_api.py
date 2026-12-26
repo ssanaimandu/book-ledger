@@ -781,6 +781,48 @@ class BookLedgerApiTests(unittest.TestCase):
             r_disabled = client.post("/api/auth/google", json={"idToken": "valid-wife-id-token-123456"})
             self.assertEqual(r_disabled.status_code, 403)
 
+    def test_family_shelf_isbn_and_owner_sharing(self) -> None:
+        settings = Settings(
+            api_token="default-tok",
+            admin_password="admin-password-shelf",
+            user_tokens={"default": "default-tok", "alice": "alice-tok", "bob": "bob-tok"},
+            data_dir=Path(self._tmp.name) / "family_shelf",
+        )
+        app = create_app(settings=settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        alice_h = {"Authorization": "Bearer alice-tok"}
+        bob_h = {"Authorization": "Bearer bob-tok"}
+
+        with TestClient(app) as client:
+            # Unauthenticated -> 401
+            self.assertEqual(client.get("/api/family/shelf/isbn/9788966260959").status_code, 401)
+
+            # Alice syncs ISBN list (includes invalid & duplicate & hyphenated)
+            sync_res = client.put(
+                "/api/family/shelf",
+                headers=alice_h,
+                json={"isbns": ["978-89-6626-095-9", "9788966260959", "invalid"]},
+            )
+            self.assertEqual(sync_res.status_code, 200)
+            self.assertEqual(sync_res.json(), {"userId": "alice", "count": 1})
+
+            # Bob sees Alice as owner (only userId & displayName, no ratings)
+            bob_lookup = client.get("/api/family/shelf/isbn/9788966260959", headers=bob_h)
+            self.assertEqual(bob_lookup.status_code, 200)
+            self.assertEqual(
+                bob_lookup.json(),
+                {"isbn13": "9788966260959", "owners": [{"userId": "alice", "displayName": "alice"}]},
+            )
+
+            # Alice excludes herself
+            alice_lookup = client.get("/api/family/shelf/isbn/9788966260959", headers=alice_h)
+            self.assertEqual(alice_lookup.status_code, 200)
+            self.assertEqual(alice_lookup.json()["owners"], [])
+
+            # Alice clears her shelf -> Bob no longer sees her
+            client.put("/api/family/shelf", headers=alice_h, json={"isbns": []})
+            bob_after = client.get("/api/family/shelf/isbn/9788966260959", headers=bob_h)
+            self.assertEqual(bob_after.json()["owners"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

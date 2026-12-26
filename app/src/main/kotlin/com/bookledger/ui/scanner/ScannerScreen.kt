@@ -678,6 +678,29 @@ fun ScannerScreen(
             )
         }
 
+        is ScanState.FamilyOwned -> {
+            val ownerNames = s.owners.joinToString(", ") { it.displayName.ifBlank { it.userId } }
+            AlertDialog(
+                onDismissRequest = viewModel::resetToScanning,
+                title = { Text("가족 책장에 있는 책입니다") },
+                text = {
+                    Text(
+                        "이미 가족이 등록해 둔 도서입니다.\n소유자: $ownerNames\nISBN: ${s.isbn13}"
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = viewModel::proceedDespiteFamilyOwned) {
+                        Text("그래도 내 책장에 추가")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::resetToScanning) {
+                        Text("다시 스캔")
+                    }
+                }
+            )
+        }
+
         is ScanState.Error -> {
             AlertDialog(
                 onDismissRequest = viewModel::resetToScanning,

@@ -27,6 +27,29 @@ data class HomeServerClientConfigDto(
 )
 
 @Serializable
+data class FamilyShelfSyncRequestDto(
+    val isbns: List<String> = emptyList()
+)
+
+@Serializable
+data class FamilyShelfSyncResponseDto(
+    val userId: String = "",
+    val count: Int = 0
+)
+
+@Serializable
+data class FamilyOwnerDto(
+    val userId: String = "",
+    val displayName: String = ""
+)
+
+@Serializable
+data class FamilyIsbnLookupResponseDto(
+    val isbn13: String = "",
+    val owners: List<FamilyOwnerDto> = emptyList()
+)
+
+@Serializable
 data class HomeServerHealthDto(
     val status: String = "",
     val version: String = "",

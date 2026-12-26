@@ -41,6 +41,7 @@ interface AppContainer {
     val backupManager: BackupManager
     val homeServerBackupSyncManager: HomeServerBackupSyncManager
     val dueDateAlarmScheduler: DueDateAlarmScheduler
+    suspend fun syncFamilyShelfSafely()
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -143,5 +144,19 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val dueDateAlarmScheduler: DueDateAlarmScheduler by lazy {
         DueDateAlarmScheduler(appContext)
+    }
+
+    override suspend fun syncFamilyShelfSafely() {
+        runCatching {
+            val cfg = userPreferences.getHomeServerConfig()
+            if (!cfg.isConfigured || !homeServerCircuitBreaker.allowRequest()) return
+            val isbns = bookRepository.findAllIsbn13()
+            val result = homeServerClient.syncFamilyShelf(isbns)
+            if (result.isSuccess) {
+                homeServerCircuitBreaker.recordSuccess()
+            } else {
+                result.exceptionOrNull()?.let(homeServerCircuitBreaker::recordThrowable)
+            }
+        }
     }
 }
