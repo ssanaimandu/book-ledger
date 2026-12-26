@@ -25,7 +25,7 @@ ALLOWED_RUNTIME_KEYS = (
 
 INTERNAL_KEYS = {"admin_password_hash", "default_user_google_email"}
 SECRET_KEYS = {"nl_api_key", "google_books_api_key", "webhook_url"}
-DEFAULT_WEBHOOK_EVENTS = "login_fail,litellm_error,backup_done"
+DEFAULT_WEBHOOK_EVENTS = "login_fail,litellm_error,backup_done,signup_request"
 DEFAULT_VISION_MODEL_PRIORITY = "gemini-flash,gemini-flash-lite,gemma-vision,openrouter-free-vision"
 DEFAULT_REPORT_MODEL_PRIORITY = "gemini-flash,gemini-flash-lite,gemma-vision"
 

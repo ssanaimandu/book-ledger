@@ -204,6 +204,93 @@ fun SettingsScreen(
             onConfirm = viewModel::confirmHomeServerRestore
         )
     }
+
+    state.pendingGoogleRegistration?.let { pending ->
+        GoogleRegistrationRequestDialog(
+            pending = pending,
+            isSubmitting = state.isSubmittingRegistration,
+            onDismiss = viewModel::dismissGoogleRegistrationDialog,
+            onSubmit = viewModel::submitGoogleRegistration
+        )
+    }
+}
+
+@Composable
+private fun GoogleRegistrationRequestDialog(
+    pending: PendingGoogleRegistration,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (String, String) -> Unit
+) {
+    var displayName by remember(pending.email) { mutableStateOf(pending.suggestedName) }
+    var note by remember(pending.email) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = { Text(if (pending.isReapply) "홈서버 가입 재신청" else "홈서버 가입 신청") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (pending.isReapply) {
+                        "이전 가입 요청이 거절된 Google 계정입니다. 정보를 확인한 뒤 다시 신청할 수 있습니다."
+                    } else {
+                        "아직 홈서버에 등록되지 않은 Google 계정입니다. 가입 신청을 보내면 관리자 승인 후 다시 Google 로그인하여 바로 이용할 수 있습니다."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (pending.email.isNotBlank()) {
+                    Text(
+                        "계정: ${pending.email}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it.take(60) },
+                    label = { Text("표시 이름") },
+                    placeholder = { Text("예: 엄마, 철수") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    label = { Text("요청 메모 (선택)") },
+                    placeholder = { Text("예: 엄마 폰입니다") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(displayName, note) },
+                enabled = !isSubmitting && displayName.isNotBlank()
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text("가입 신청 보내기")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting
+            ) {
+                Text("취소")
+            }
+        }
+    )
 }
 
 @Composable

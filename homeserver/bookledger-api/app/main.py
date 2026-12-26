@@ -13,7 +13,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
@@ -51,6 +51,12 @@ FORMAT_TO_MEDIA_TYPE = {
 
 class GoogleAuthRequest(BaseModel):
     idToken: str = Field(..., min_length=20, max_length=8192)
+
+
+class GoogleRegistrationRequest(BaseModel):
+    idToken: str = Field(..., min_length=20, max_length=8192)
+    displayName: str = Field(default="", max_length=60)
+    note: str = Field(default="", max_length=200)
 
 
 class FamilyShelfSyncRequest(BaseModel):
@@ -288,6 +294,7 @@ def create_app(
             ) from exc
 
         email = str(verified.get("email") or "").strip().lower()
+        google_name = str(verified.get("name") or "").strip()
         if not email:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -330,10 +337,101 @@ def create_app(
                 "nlApiKey": eff.nl_api_key,
             }
 
+        existing_req = await db.get_registration_request_by_email(email)
+        if existing_req is not None and existing_req["status"] == "pending":
+            request.state.log_detail = f"google pending:{email}"
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={
+                    "code": "registration_pending",
+                    "email": email,
+                    "googleName": google_name,
+                    "detail": f"가입 승인 대기 중입니다 ({email}). 홈서버 관리자가 승인한 뒤 다시 Google 로그인해 주세요.",
+                },
+            )
+        if existing_req is not None and existing_req["status"] == "rejected":
+            request.state.log_detail = f"google rejected:{email}"
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={
+                    "code": "registration_rejected",
+                    "email": email,
+                    "googleName": google_name,
+                    "detail": f"가입 요청이 거절되었습니다 ({email}). 필요 시 다시 가입 신청할 수 있습니다.",
+                },
+            )
+
         request.state.log_detail = f"google unregistered:{email}"
-        raise HTTPException(
+        return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"등록되지 않은 Google 계정입니다 ({email}). 홈서버 관리자 화면(/admin)에서 가족 계정에 이 이메일을 등록해 주세요.",
+            content={
+                "code": "unregistered",
+                "email": email,
+                "googleName": google_name,
+                "detail": f"등록되지 않은 Google 계정입니다 ({email}). 가입 신청을 보내면 관리자 승인 후 이용할 수 있습니다.",
+            },
+        )
+
+    @app.post("/api/auth/google/register-request")
+    async def request_google_registration(body: GoogleRegistrationRequest, request: Request) -> JSONResponse:
+        client_ip = request.client.host if request.client else "unknown"
+        rate_limiter.check(f"google_register:{client_ip}", limit=5)
+
+        eff = runtime_cfg.effective
+        if not eff.google_oauth_client_id:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Google OAuth 클라이언트 ID가 설정되지 않았습니다.",
+            )
+
+        try:
+            verified = await token_verifier(body.idToken, eff.google_oauth_client_id)
+        except Exception as exc:
+            request.state.log_detail = "google register verify failed"
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Google 로그인 검증에 실패했습니다.",
+            ) from exc
+
+        email = str(verified.get("email") or "").strip().lower()
+        google_name = str(verified.get("name") or "").strip()
+        if not email:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Google 계정 이메일을 확인할 수 없습니다.",
+            )
+
+        default_email = eff.default_user_google_email.strip().lower()
+        if (default_email and email == default_email) or (await db.get_user_by_google_email(email)) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="이미 등록된 Google 계정입니다. Google 로그인을 진행해 주세요.",
+            )
+
+        display_name = (body.displayName.strip() or google_name or email.split("@")[0])[:60]
+        note = body.note.strip()[:200]
+        req_row = await db.upsert_registration_request(
+            google_email=email,
+            google_name=google_name,
+            display_name=display_name,
+            note=note,
+        )
+        request.state.log_detail = f"register_request:{email}"
+        await notify_event(
+            "signup_request",
+            "새 가족 가입 요청",
+            f"{display_name} ({email})" + (f" — {note}" if note else ""),
+        )
+        return JSONResponse(
+            status_code=status.HTTP_201_CREATED,
+            content={
+                "id": req_row["id"],
+                "email": email,
+                "displayName": req_row["displayName"],
+                "note": req_row["note"],
+                "status": "pending",
+                "message": "가입 신청이 접수되었습니다. 관리자 승인 후 다시 Google 로그인해 주세요.",
+            },
         )
 
     @app.get("/api/client-config")

@@ -21,6 +21,14 @@ class HomeServerHttpException(
     message: String
 ) : IllegalStateException(message)
 
+class HomeServerGoogleAuthException(
+    val statusCode: Int,
+    val code: String?,
+    val email: String?,
+    val googleName: String?,
+    message: String
+) : IllegalStateException(message)
+
 class HomeServerCircuitBreaker(
     private val cooldownMs: Long = DEFAULT_COOLDOWN_MS,
     private val clockMs: () -> Long = System::currentTimeMillis

@@ -80,17 +80,66 @@ class HomeServerClient(
         }
         if (!response.status.isSuccess()) {
             val rawBody = runCatching { response.bodyAsText() }.getOrDefault("")
-            val serverDetail = runCatching {
-                json.parseToJsonElement(rawBody).jsonObject["detail"]?.jsonPrimitive?.contentOrNull
-            }.getOrNull()
+            val jsonObj = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
+            val code = jsonObj?.get("code")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val email = jsonObj?.get("email")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val googleName = jsonObj?.get("googleName")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val serverDetail = jsonObj?.get("detail")?.jsonPrimitive?.contentOrNull
             val message = serverDetail?.takeIf { it.isNotBlank() }
                 ?: "Google 로그인 실패 (HTTP ${response.status.value})"
+            if (response.status == HttpStatusCode.Forbidden && code != null) {
+                throw HomeServerGoogleAuthException(
+                    statusCode = response.status.value,
+                    code = code,
+                    email = email,
+                    googleName = googleName,
+                    message = message
+                )
+            }
             throw HomeServerHttpException(
                 statusCode = response.status.value,
                 message = message
             )
         }
         json.decodeFromString(GoogleAuthResponseDto.serializer(), response.bodyAsText())
+    }
+
+    suspend fun submitGoogleRegistrationRequest(
+        baseUrl: String,
+        idToken: String,
+        displayName: String,
+        note: String
+    ): Result<GoogleRegistrationResponseDto> = runCatching {
+        val normalizedUrl = baseUrl.trim().ifBlank { HomeServerConfig.DEFAULT_BASE_URL }.trimEnd('/')
+        require(normalizedUrl.startsWith("https://", ignoreCase = true) && normalizedUrl.length > "https://".length) {
+            "서버 주소는 https:// 로 시작해야 합니다."
+        }
+        val response = httpClient.post("$normalizedUrl/api/auth/google/register-request") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    GoogleRegistrationRequestDto.serializer(),
+                    GoogleRegistrationRequestDto(
+                        idToken = idToken,
+                        displayName = displayName,
+                        note = note
+                    )
+                )
+            )
+        }
+        if (!response.status.isSuccess()) {
+            val rawBody = runCatching { response.bodyAsText() }.getOrDefault("")
+            val serverDetail = runCatching {
+                json.parseToJsonElement(rawBody).jsonObject["detail"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull()
+            val message = serverDetail?.takeIf { it.isNotBlank() }
+                ?: "가입 신청 실패 (HTTP ${response.status.value})"
+            throw HomeServerHttpException(
+                statusCode = response.status.value,
+                message = message
+            )
+        }
+        json.decodeFromString(GoogleRegistrationResponseDto.serializer(), response.bodyAsText())
     }
 
     suspend fun syncFamilyShelf(isbns: List<String>): Result<FamilyShelfSyncResponseDto> = runCatching {

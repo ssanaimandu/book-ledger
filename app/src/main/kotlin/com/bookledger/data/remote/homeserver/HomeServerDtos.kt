@@ -21,6 +21,23 @@ data class GoogleAuthResponseDto(
 )
 
 @Serializable
+data class GoogleRegistrationRequestDto(
+    val idToken: String,
+    val displayName: String = "",
+    val note: String = ""
+)
+
+@Serializable
+data class GoogleRegistrationResponseDto(
+    val id: Long = 0L,
+    val email: String = "",
+    val displayName: String = "",
+    val note: String = "",
+    val status: String = "",
+    val message: String = ""
+)
+
+@Serializable
 data class HomeServerClientConfigDto(
     val userId: String? = null,
     val nlApiKey: String = ""

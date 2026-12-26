@@ -48,6 +48,11 @@ class PatchUserRequest(BaseModel):
     clearGoogleEmail: bool = False
 
 
+class ApproveRegistrationRequest(BaseModel):
+    userId: str = Field(..., min_length=1, max_length=32)
+    displayName: str | None = Field(default=None, max_length=60)
+
+
 class ChangePasswordRequest(BaseModel):
     currentPassword: str = Field(..., min_length=1, max_length=256)
     newPassword: str = Field(..., min_length=8, max_length=256)
@@ -145,6 +150,7 @@ def build_admin_router(
             "envUserCount": len(env_users),
             "dbUserCount": len(db_users),
             "activeDbUserCount": sum(1 for u in db_users if u["isActive"]),
+            "pendingRegistrationCount": await db.count_pending_registration_requests(),
             **stats,
         }
 
@@ -339,6 +345,85 @@ def build_admin_router(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="사용자를 찾을 수 없습니다.")
         return {"ok": True, "userId": user_id}
 
+    # --- Registration Requests (Google Signup Approval) ---
+
+    @router.get("/admin/api/registration-requests", dependencies=[Depends(require_admin)])
+    async def admin_list_registration_requests() -> dict[str, Any]:
+        return {"requests": await db.list_registration_requests()}
+
+    @router.post("/admin/api/registration-requests/{request_id}/approve", dependencies=[Depends(require_admin)])
+    async def admin_approve_registration_request(
+        request_id: int,
+        body: ApproveRegistrationRequest,
+    ) -> dict[str, Any]:
+        req_row = await db.get_registration_request_by_id(request_id)
+        if req_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="가입 요청을 찾을 수 없습니다.")
+        if req_row["status"] == "approved":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="이미 승인된 요청입니다.")
+
+        user_id = body.userId.strip()
+        if not USER_ID_RE.match(user_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="사용자 ID는 영문·숫자·밑줄·하이픈(1~32자)만 사용할 수 있습니다.",
+            )
+        if user_id in env_users:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"'{user_id}'는 .env에 이미 정의된 사용자입니다.",
+            )
+
+        google_email = str(req_row["googleEmail"]).strip().lower()
+        if google_email == runtime_cfg.effective.default_user_google_email:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"'{google_email}'는 이미 기본 관리자 계정에 연결되어 있습니다.",
+            )
+        existing = await db.get_user_by_google_email(google_email)
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"'{google_email}'는 이미 '{existing['userId']}' 계정에 연결되어 있습니다.",
+            )
+
+        display_name = (body.displayName or "").strip() or req_row["displayName"] or user_id
+        token = generate_user_token()
+        try:
+            user = await db.create_user(
+                user_id=user_id,
+                display_name=display_name,
+                token_hash=hash_token(token),
+                token_prefix=f"{token[:7]}...",
+                token_plain=token,
+                google_email=google_email,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"'{user_id}' 사용자가 이미 존재합니다.",
+            ) from exc
+
+        await db.mark_registration_request(request_id, "approved", assigned_user_id=user_id)
+        return {"ok": True, "requestId": request_id, "user": user, "token": token}
+
+    @router.post("/admin/api/registration-requests/{request_id}/reject", dependencies=[Depends(require_admin)])
+    async def admin_reject_registration_request(request_id: int) -> dict[str, Any]:
+        req_row = await db.get_registration_request_by_id(request_id)
+        if req_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="가입 요청을 찾을 수 없습니다.")
+        if req_row["status"] == "approved":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="이미 승인된 요청은 거절할 수 없습니다.")
+        await db.mark_registration_request(request_id, "rejected", assigned_user_id=None)
+        return {"ok": True, "requestId": request_id}
+
+    @router.delete("/admin/api/registration-requests/{request_id}", dependencies=[Depends(require_admin)])
+    async def admin_delete_registration_request(request_id: int) -> dict[str, Any]:
+        deleted = await db.delete_registration_request(request_id)
+        if not deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="가입 요청을 찾을 수 없습니다.")
+        return {"ok": True, "requestId": request_id}
+
     # --- S2: Backup Snapshot Browser ---
 
     @router.get("/admin/api/backups", dependencies=[Depends(require_admin)])
@@ -500,7 +585,7 @@ def build_admin_router(
                     )
                 to_save[key] = ",".join(cleaned)
             elif key == "webhook_events":
-                allowed = {"login_fail", "litellm_error", "backup_done"}
+                allowed = {"login_fail", "litellm_error", "backup_done", "signup_request"}
                 raw_events = [e.strip() for e in str(raw_val or "").split(",") if e.strip()]
                 to_save[key] = ",".join(sorted(e for e in raw_events if e in allowed))
 

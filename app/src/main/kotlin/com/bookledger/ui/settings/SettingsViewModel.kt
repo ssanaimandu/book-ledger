@@ -12,6 +12,7 @@ import com.bookledger.data.remote.homeserver.HomeServerAuthException
 import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
+import com.bookledger.data.remote.homeserver.HomeServerGoogleAuthException
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.model.ApiKeysConfig
@@ -26,6 +27,14 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class PendingGoogleRegistration(
+    val baseUrl: String,
+    val idToken: String,
+    val email: String,
+    val suggestedName: String,
+    val isReapply: Boolean = false
+)
+
 data class SettingsUiState(
     val dayCutoffHour: Int = 0,
     val appThemeStyle: AppThemeStyle = AppThemeStyle.EDITORIAL_BOOKSTORE,
@@ -34,6 +43,8 @@ data class SettingsUiState(
     val homeServerConfig: HomeServerConfig = HomeServerConfig(),
     val isTestingHomeServer: Boolean = false,
     val isSigningInWithGoogle: Boolean = false,
+    val pendingGoogleRegistration: PendingGoogleRegistration? = null,
+    val isSubmittingRegistration: Boolean = false,
     val homeServerTestMessage: String? = null,
     val isHomeServerBackupRunning: Boolean = false,
     val showHomeServerBackupDialog: Boolean = false,
@@ -176,12 +187,69 @@ class SettingsViewModel(
                 },
                 onFailure = { error ->
                     val msg = error.message ?: "Google 로그인에 실패했습니다."
+                    if (error is HomeServerGoogleAuthException &&
+                        (error.code == "unregistered" || error.code == "registration_rejected")
+                    ) {
+                        val suggested = error.googleName?.takeIf { it.isNotBlank() }
+                            ?: error.email?.substringBefore("@").orEmpty()
+                        _uiState.update {
+                            it.copy(
+                                isSigningInWithGoogle = false,
+                                homeServerTestMessage = msg,
+                                pendingGoogleRegistration = PendingGoogleRegistration(
+                                    baseUrl = baseUrl,
+                                    idToken = idToken,
+                                    email = error.email.orEmpty(),
+                                    suggestedName = suggested,
+                                    isReapply = error.code == "registration_rejected"
+                                )
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSigningInWithGoogle = false,
+                                homeServerTestMessage = msg
+                            )
+                        }
+                        _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissGoogleRegistrationDialog() {
+        _uiState.update { it.copy(pendingGoogleRegistration = null, isSubmittingRegistration = false) }
+    }
+
+    fun submitGoogleRegistration(displayName: String, note: String) {
+        val client = homeServerClient ?: return
+        val pending = _uiState.value.pendingGoogleRegistration ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmittingRegistration = true) }
+            client.submitGoogleRegistrationRequest(
+                baseUrl = pending.baseUrl,
+                idToken = pending.idToken,
+                displayName = displayName.trim(),
+                note = note.trim()
+            ).fold(
+                onSuccess = { res ->
+                    val msg = res.message.ifBlank {
+                        "가입 신청이 접수되었습니다. 관리자 승인 후 다시 Google 로그인해 주세요."
+                    }
                     _uiState.update {
                         it.copy(
-                            isSigningInWithGoogle = false,
+                            pendingGoogleRegistration = null,
+                            isSubmittingRegistration = false,
                             homeServerTestMessage = msg
                         )
                     }
+                    _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+                },
+                onFailure = { error ->
+                    val msg = error.message ?: "가입 신청에 실패했습니다."
+                    _uiState.update { it.copy(isSubmittingRegistration = false) }
                     _effects.send(SettingsUiEffect.ShowSnackbar(msg))
                 }
             )

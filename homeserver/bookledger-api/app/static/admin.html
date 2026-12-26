@@ -218,6 +218,22 @@
         </section>
 
         <section class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+            <div class="actions">
+              <h2 style="margin:0;">신규 가입 요청 승인</h2>
+              <span class="badge warn hidden" id="pendingReqBadge">0건 대기</span>
+            </div>
+          </div>
+          <p class="sub" style="margin-bottom:12px;">앱에서 Google 로그인 후 가입 신청을 보낸 사용자입니다. 승인하면 가족 계정과 토큰이 자동 생성되며, 신청자는 앱에서 다시 Google 로그인하면 바로 연동됩니다.</p>
+          <div class="table-wrap">
+            <table class="nowrap-table">
+              <thead><tr><th>Google 이메일</th><th>신청 이름</th><th>메모</th><th>상태</th><th>요청 시각</th><th>작업</th></tr></thead>
+              <tbody id="regRequestsBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
           <h2>가족 개인별 토큰 관리 &amp; 온보딩 QR</h2>
           <p class="sub" style="margin-bottom:12px;">토큰별로 백업/표지 폴더가 분리됩니다. QR 버튼으로 가족 앱(설정 → 홈서버 연동 → QR 스캔)에 바로 등록할 수 있습니다.</p>
           <form id="createUserForm" class="row" style="margin-bottom:16px;">
@@ -356,6 +372,7 @@
                 <label><input type="checkbox" id="ev_login_fail" value="login_fail" /> 로그인 실패</label>
                 <label><input type="checkbox" id="ev_litellm_error" value="litellm_error" /> LiteLLM 장애</label>
                 <label><input type="checkbox" id="ev_backup_done" value="backup_done" /> 백업 완료</label>
+                <label><input type="checkbox" id="ev_signup_request" value="signup_request" /> 신규 가입 요청</label>
               </div>
             </div>
             <div class="actions" style="margin-top:14px;">
@@ -377,6 +394,27 @@
           </form>
         </section>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="approveModal">
+    <div class="modal">
+      <h2>가입 요청 승인</h2>
+      <p class="sub" id="approveEmailHint" style="margin-bottom:12px;"></p>
+      <form id="approveForm" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="field">
+          <label for="approveUserId">부여할 사용자 ID (영문/숫자/_/-)</label>
+          <input id="approveUserId" type="text" pattern="[A-Za-z0-9_-]{1,32}" required />
+        </div>
+        <div class="field">
+          <label for="approveDisplayName">표시 이름</label>
+          <input id="approveDisplayName" type="text" maxlength="60" required />
+        </div>
+        <div class="actions" style="margin-top:8px; justify-content:flex-end;">
+          <button type="submit">승인 및 계정 생성</button>
+          <button type="button" class="ghost" id="closeApproveBtn">취소</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -518,11 +556,23 @@
       };
     });
 
+    let currentApproveRequestId = null;
+
+    function openApproveModal(req) {
+      currentApproveRequestId = req.id;
+      const localPart = String(req.googleEmail || "").split("@")[0].replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || "user";
+      el("approveEmailHint").textContent = "Google 계정: " + req.googleEmail + (req.note ? " · 메모: " + req.note : "");
+      el("approveUserId").value = localPart;
+      el("approveDisplayName").value = req.displayName || req.googleName || localPart;
+      el("approveModal").style.display = "flex";
+    }
+
     async function loadAll() {
-      const [ov, usr, cfg] = await Promise.all([
+      const [ov, usr, cfg, reg] = await Promise.all([
         api("/admin/api/overview"),
         api("/admin/api/users"),
         api("/admin/api/settings"),
+        api("/admin/api/registration-requests"),
       ]);
       showApp();
       el("serverSubtitle").textContent =
@@ -533,6 +583,7 @@
       [
         ["LiteLLM 상태", ov.litellm === "reachable" ? "정상" : ov.litellm],
         ["등록 사용자", (ov.envUserCount + ov.activeDbUserCount) + "명 (DB " + ov.dbUserCount + ")"],
+        ["가입 요청 대기", (ov.pendingRegistrationCount || 0) + "건"],
         ["총 백업 스냅샷", ov.backupCount + "개 (" + fmtBytes(ov.backupTotalBytes) + ")"],
         ["ISBN 캐시", ov.isbnCacheCount + "건"],
       ].forEach(([label, val]) => {
@@ -541,6 +592,66 @@
         const v = document.createElement("div"); v.className = "val"; v.textContent = val;
         d.append(l, v); statsGrid.append(d);
       });
+
+      const pendingCount = ov.pendingRegistrationCount || 0;
+      const pendingBadge = el("pendingReqBadge");
+      if (pendingCount > 0) {
+        pendingBadge.textContent = pendingCount + "건 대기";
+        pendingBadge.classList.remove("hidden");
+      } else {
+        pendingBadge.classList.add("hidden");
+      }
+
+      const regBody = el("regRequestsBody");
+      regBody.replaceChildren();
+      const requests = reg.requests || [];
+      if (!requests.length) {
+        const tr = document.createElement("tr");
+        const td = makeCell("들어온 가입 요청이 없습니다."); td.colSpan = 6; td.style.color = "#64748b";
+        tr.append(td); regBody.append(tr);
+      } else {
+        requests.forEach((rq) => {
+          const tr = document.createElement("tr");
+          const emailTd = makeCell(rq.googleEmail); emailTd.style.fontSize = "12px";
+          const noteTd = makeCell(rq.note || "-");
+          const stTd = document.createElement("td");
+          if (rq.status === "pending") {
+            stTd.append(makeBadge("대기 중", "warn"));
+          } else if (rq.status === "approved") {
+            stTd.append(makeBadge("승인됨" + (rq.assignedUserId ? " (" + rq.assignedUserId + ")" : ""), "ok"));
+          } else {
+            stTd.append(makeBadge("거절됨", "err"));
+          }
+          const actTd = document.createElement("td");
+          const box = document.createElement("div"); box.className = "actions";
+          if (rq.status === "pending") {
+            const approveBtn = document.createElement("button"); approveBtn.className = "sm"; approveBtn.textContent = "승인";
+            approveBtn.onclick = () => openApproveModal(rq);
+            const rejectBtn = document.createElement("button"); rejectBtn.className = "danger sm"; rejectBtn.textContent = "거절";
+            rejectBtn.onclick = async () => {
+              if (!confirm(rq.googleEmail + " 가입 요청을 거절할까요?")) return;
+              try {
+                await api("/admin/api/registration-requests/" + encodeURIComponent(rq.id) + "/reject", { method: "POST" });
+                toast("가입 요청을 거절했습니다."); loadAll();
+              } catch (e) { toast(e.message); }
+            };
+            box.append(approveBtn, rejectBtn);
+          } else {
+            const delBtn = document.createElement("button"); delBtn.className = "ghost sm"; delBtn.textContent = "삭제";
+            delBtn.onclick = async () => {
+              if (!confirm(rq.googleEmail + " 요청 기록을 삭제할까요?")) return;
+              try {
+                await api("/admin/api/registration-requests/" + encodeURIComponent(rq.id), { method: "DELETE" });
+                toast("요청 기록을 삭제했습니다."); loadAll();
+              } catch (e) { toast(e.message); }
+            };
+            box.append(delBtn);
+          }
+          actTd.append(box);
+          tr.append(emailTd, makeCell(rq.displayName || "-"), noteTd, stTd, makeCell(fmtTime(rq.updatedAt)), actTd);
+          regBody.append(tr);
+        });
+      }
 
       const bBody = el("backupSummaryBody");
       bBody.replaceChildren();
@@ -704,7 +815,7 @@
         wrap.append(lblRow, inp); sGrid.append(wrap);
       });
       const events = (cfg.settings.webhook_events?.value || "").split(",");
-      ["login_fail", "litellm_error", "backup_done"].forEach((ev) => {
+      ["login_fail", "litellm_error", "backup_done", "signup_request"].forEach((ev) => {
         el("ev_" + ev).checked = events.includes(ev);
       });
       const basePwHint = cfg.passwordOverridden
@@ -869,7 +980,7 @@
       e.preventDefault();
       const body = {};
       new FormData(el("settingsForm")).forEach((val, key) => { if (val !== "") body[key] = val; });
-      body.webhook_events = ["login_fail", "litellm_error", "backup_done"].filter((ev) => el("ev_" + ev).checked).join(",");
+      body.webhook_events = ["login_fail", "litellm_error", "backup_done", "signup_request"].filter((ev) => el("ev_" + ev).checked).join(",");
       try {
         const r = await api("/admin/api/settings", { method: "PUT", body: JSON.stringify(body) });
         toast("설정을 저장했습니다 (" + r.updatedKeys.length + "개 항목)."); loadAll();
@@ -897,6 +1008,25 @@
       catch { toast("복사 실패: 직접 선택해 복사해 주세요."); }
     };
     el("closeTokenBtn").onclick = () => { el("tokenModal").style.display = "none"; };
+    el("closeApproveBtn").onclick = () => { el("approveModal").style.display = "none"; currentApproveRequestId = null; };
+    el("approveForm").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!currentApproveRequestId) return;
+      try {
+        const r = await api("/admin/api/registration-requests/" + encodeURIComponent(currentApproveRequestId) + "/approve", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: el("approveUserId").value.trim(),
+            displayName: el("approveDisplayName").value.trim(),
+          }),
+        });
+        el("approveModal").style.display = "none";
+        currentApproveRequestId = null;
+        toast(r.user.userId + " 가입을 승인했습니다.");
+        openTokenModal(r.user.userId + " (" + r.user.displayName + ") 승인 완료", r.user.userId, r.token);
+        loadAll();
+      } catch (err) { toast(err.message); }
+    };
 
     loadAll().catch(() => {});
   </script>

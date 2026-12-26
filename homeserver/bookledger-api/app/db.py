@@ -120,6 +120,19 @@ class Database:
             );
 
             CREATE INDEX IF NOT EXISTS idx_family_shelf_isbn ON family_shelf_items(isbn13);
+
+            CREATE TABLE IF NOT EXISTS registration_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                google_email TEXT NOT NULL UNIQUE,
+                google_name TEXT NOT NULL DEFAULT '',
+                display_name TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                assigned_user_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                reviewed_at INTEGER
+            );
             """
         )
         await self._migrate_user_id_columns(conn)
@@ -902,3 +915,131 @@ class Database:
                 display = "기본 관리자" if uid == "default" else uid
             results.append({"userId": uid, "displayName": display})
         return results
+
+    # --- Google Signup / Registration Requests ---
+
+    @staticmethod
+    def _row_to_registration_request(row: aiosqlite.Row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "googleEmail": row["google_email"],
+            "googleName": row["google_name"],
+            "displayName": row["display_name"],
+            "note": row["note"],
+            "status": row["status"],
+            "assignedUserId": row["assigned_user_id"],
+            "createdAt": int(row["created_at"]),
+            "updatedAt": int(row["updated_at"]),
+            "reviewedAt": int(row["reviewed_at"]) if row["reviewed_at"] is not None else None,
+        }
+
+    async def get_registration_request_by_email(self, email: str) -> dict[str, Any] | None:
+        clean_email = email.strip().lower()
+        if not clean_email:
+            return None
+        async with self.conn.execute(
+            """
+            SELECT id, google_email, google_name, display_name, note, status,
+                   assigned_user_id, created_at, updated_at, reviewed_at
+            FROM registration_requests
+            WHERE LOWER(google_email) = LOWER(?)
+            LIMIT 1
+            """,
+            (clean_email,),
+        ) as cur:
+            row = await cur.fetchone()
+        return self._row_to_registration_request(row) if row else None
+
+    async def get_registration_request_by_id(self, request_id: int) -> dict[str, Any] | None:
+        async with self.conn.execute(
+            """
+            SELECT id, google_email, google_name, display_name, note, status,
+                   assigned_user_id, created_at, updated_at, reviewed_at
+            FROM registration_requests
+            WHERE id = ?
+            LIMIT 1
+            """,
+            (request_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return self._row_to_registration_request(row) if row else None
+
+    async def upsert_registration_request(
+        self,
+        *,
+        google_email: str,
+        google_name: str,
+        display_name: str,
+        note: str,
+    ) -> dict[str, Any]:
+        now = int(time.time())
+        clean_email = google_email.strip().lower()
+        clean_google_name = google_name.strip()[:80]
+        clean_display_name = display_name.strip()[:60]
+        clean_note = note.strip()[:200]
+        await self.conn.execute(
+            """
+            INSERT INTO registration_requests
+                (google_email, google_name, display_name, note, status, assigned_user_id, created_at, updated_at, reviewed_at)
+            VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?, NULL)
+            ON CONFLICT(google_email) DO UPDATE SET
+                google_name = excluded.google_name,
+                display_name = excluded.display_name,
+                note = excluded.note,
+                status = 'pending',
+                assigned_user_id = NULL,
+                updated_at = excluded.updated_at,
+                reviewed_at = NULL
+            """,
+            (clean_email, clean_google_name, clean_display_name, clean_note, now, now),
+        )
+        await self.conn.commit()
+        row = await self.get_registration_request_by_email(clean_email)
+        assert row is not None
+        return row
+
+    async def list_registration_requests(self) -> list[dict[str, Any]]:
+        async with self.conn.execute(
+            """
+            SELECT id, google_email, google_name, display_name, note, status,
+                   assigned_user_id, created_at, updated_at, reviewed_at
+            FROM registration_requests
+            ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, id DESC
+            LIMIT 100
+            """
+        ) as cur:
+            rows = await cur.fetchall()
+        return [self._row_to_registration_request(r) for r in rows]
+
+    async def count_pending_registration_requests(self) -> int:
+        async with self.conn.execute(
+            "SELECT COUNT(*) AS cnt FROM registration_requests WHERE status = 'pending'"
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["cnt"]) if row else 0
+
+    async def mark_registration_request(
+        self,
+        request_id: int,
+        status_value: str,
+        assigned_user_id: str | None = None,
+    ) -> bool:
+        now = int(time.time())
+        cur = await self.conn.execute(
+            """
+            UPDATE registration_requests
+            SET status = ?, assigned_user_id = ?, reviewed_at = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (status_value, assigned_user_id, now, now, request_id),
+        )
+        await self.conn.commit()
+        return cur.rowcount > 0
+
+    async def delete_registration_request(self, request_id: int) -> bool:
+        cur = await self.conn.execute(
+            "DELETE FROM registration_requests WHERE id = ?",
+            (request_id,),
+        )
+        await self.conn.commit()
+        return cur.rowcount > 0

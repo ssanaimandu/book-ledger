@@ -823,6 +823,105 @@ class BookLedgerApiTests(unittest.TestCase):
             bob_after = client.get("/api/family/shelf/isbn/9788966260959", headers=bob_h)
             self.assertEqual(bob_after.json()["owners"], [])
 
+    def test_google_registration_request_and_admin_approval(self) -> None:
+        async def fake_verifier(token: str, client_id: str):
+            mapping = {
+                "mom-id-token-1234567890": {"email": "Mom@Gmail.com", "name": "엄마 구글이름"},
+            }
+            if token not in mapping:
+                raise ValueError("invalid token")
+            return mapping[token]
+
+        settings = Settings(
+            api_token="default-tok",
+            admin_password="admin-password-signup",
+            nl_api_key="server-nl-key-signup",
+            google_oauth_client_id="test-client-id.apps.googleusercontent.com",
+            data_dir=Path(self._tmp.name) / "google_signup",
+        )
+        app = create_app(
+            settings=settings,
+            lookup_service=self.lookup,
+            litellm_client=self.litellm,
+            google_token_verifier=fake_verifier,
+        )
+        with TestClient(app) as client:
+            # 1) Unregistered login returns 403 with code="unregistered"
+            r1 = client.post("/api/auth/google", json={"idToken": "mom-id-token-1234567890"})
+            self.assertEqual(r1.status_code, 403)
+            self.assertEqual(r1.json()["code"], "unregistered")
+            self.assertEqual(r1.json()["email"], "mom@gmail.com")
+            self.assertEqual(r1.json()["googleName"], "엄마 구글이름")
+
+            # 2) Submit registration request -> 201 pending
+            req_res = client.post(
+                "/api/auth/google/register-request",
+                json={
+                    "idToken": "mom-id-token-1234567890",
+                    "displayName": "엄마",
+                    "note": "안방 폰입니다",
+                },
+            )
+            self.assertEqual(req_res.status_code, 201)
+            self.assertEqual(req_res.json()["status"], "pending")
+            req_id = req_res.json()["id"]
+
+            # Login now reports pending
+            r_pending = client.post("/api/auth/google", json={"idToken": "mom-id-token-1234567890"})
+            self.assertEqual(r_pending.status_code, 403)
+            self.assertEqual(r_pending.json()["code"], "registration_pending")
+
+            # 3) Admin overview and list show pending request
+            self.assertEqual(
+                client.post("/admin/api/login", json={"password": "admin-password-signup"}).status_code,
+                200,
+            )
+            ov = client.get("/admin/api/overview").json()
+            self.assertEqual(ov["pendingRegistrationCount"], 1)
+            listed = client.get("/admin/api/registration-requests").json()["requests"]
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["displayName"], "엄마")
+            self.assertEqual(listed[0]["note"], "안방 폰입니다")
+
+            # 4) Reject request -> login reports registration_rejected
+            rej = client.post(f"/admin/api/registration-requests/{req_id}/reject")
+            self.assertEqual(rej.status_code, 200)
+            r_rejected = client.post("/api/auth/google", json={"idToken": "mom-id-token-1234567890"})
+            self.assertEqual(r_rejected.status_code, 403)
+            self.assertEqual(r_rejected.json()["code"], "registration_rejected")
+
+            # 5) Re-submit moves back to pending
+            reapply = client.post(
+                "/api/auth/google/register-request",
+                json={"idToken": "mom-id-token-1234567890", "displayName": "어머니", "note": "재신청"},
+            )
+            self.assertEqual(reapply.status_code, 201)
+            self.assertEqual(reapply.json()["status"], "pending")
+            self.assertEqual(client.get("/admin/api/overview").json()["pendingRegistrationCount"], 1)
+
+            # 6) Approve request -> creates user & allows Google login
+            appr = client.post(
+                f"/admin/api/registration-requests/{req_id}/approve",
+                json={"userId": "mom", "displayName": "어머니"},
+            )
+            self.assertEqual(appr.status_code, 200)
+            mom_token = appr.json()["token"]
+            self.assertEqual(client.get("/admin/api/overview").json()["pendingRegistrationCount"], 0)
+
+            r_ok = client.post("/api/auth/google", json={"idToken": "mom-id-token-1234567890"})
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertEqual(r_ok.json()["userId"], "mom")
+            self.assertEqual(r_ok.json()["displayName"], "어머니")
+            self.assertEqual(r_ok.json()["apiToken"], mom_token)
+            self.assertEqual(r_ok.json()["nlApiKey"], "server-nl-key-signup")
+
+            # 7) Already-registered account cannot submit registration request
+            r_dup = client.post(
+                "/api/auth/google/register-request",
+                json={"idToken": "mom-id-token-1234567890", "displayName": "중복"},
+            )
+            self.assertEqual(r_dup.status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()
