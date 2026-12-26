@@ -235,9 +235,10 @@ class HomeServerBackupSyncManagerTest {
 
         var storedArchive: ByteArray? = null
         val engine = MockEngine { req ->
-            storedArchive = req.body.toByteArray()
+            val bytes = req.body.toByteArray()
+            storedArchive = bytes
             respond(
-                content = """{"filename":"bookledger_backup_20261226_100000.blbak","sourceMode":"manual","schemaVersion":2,"appVersion":"1.2.0","bookCount":1,"sizeBytes":${storedArchive!!.size},"sha256":"abc","createdAt":1000}""",
+                content = """{"filename":"bookledger_backup_20261226_100000.blbak","sourceMode":"manual","schemaVersion":2,"appVersion":"1.2.0","bookCount":1,"sizeBytes":${bytes.size},"sha256":"abc","createdAt":1000}""",
                 status = HttpStatusCode.Created,
                 headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
             )

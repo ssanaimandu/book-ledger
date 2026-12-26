@@ -21,6 +21,12 @@ keystore.properties
 key.md
 .env
 .env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
 
 # Android Studio / IntelliJ
 *.iml

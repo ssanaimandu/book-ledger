@@ -1,7 +1,5 @@
 package com.bookledger.data.backup
 
-import android.content.Context
-import android.net.Uri
 import androidx.room.withTransaction
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.db.entity.BookEntity
@@ -57,18 +55,6 @@ class BackupManager(
         json.encodeToString(envelope)
     }
 
-    suspend fun exportToUri(context: Context, uri: Uri): Result<BackupCounts> = runCatching {
-        val payload = exportToJson()
-        withContext(Dispatchers.IO) {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.write(payload.toByteArray(Charsets.UTF_8))
-                stream.flush()
-            } ?: throw IllegalStateException("파일 출력 스트림을 열 수 없습니다.")
-        }
-        val parsed = json.decodeFromString<BackupEnvelope>(payload)
-        parsed.counts
-    }
-
     suspend fun restoreFromJson(
         rawJson: String,
         preserveCoverPaths: Boolean = false
@@ -104,15 +90,6 @@ class BackupManager(
             readingSessions = validated.data.readingSessions.size,
             readingLogs = validated.data.readingLogs.size
         )
-    }
-
-    suspend fun restoreFromUri(context: Context, uri: Uri): Result<BackupCounts> = runCatching {
-        val rawJson = withContext(Dispatchers.IO) {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
-            } ?: throw IllegalStateException("파일 입력 스트림을 열 수 없습니다.")
-        }
-        restoreFromJson(rawJson).getOrThrow()
     }
 
     private fun BookEntity.toBackup() = BackupBook(

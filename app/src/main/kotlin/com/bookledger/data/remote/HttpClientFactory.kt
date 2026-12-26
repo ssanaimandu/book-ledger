@@ -21,14 +21,6 @@ object HttpClientFactory {
         }
     }
 
-    fun createVisionClient(engine: HttpClientEngine = OkHttp.create()): HttpClient = HttpClient(engine) {
-        install(HttpTimeout) {
-            connectTimeoutMillis = 8_000
-            socketTimeoutMillis = 20_000
-            requestTimeoutMillis = 25_000
-        }
-    }
-
     /**
      * Short connect timeout (5s) and NO automatic retry so home-server downtime
      * trips the circuit breaker and falls back immediately.

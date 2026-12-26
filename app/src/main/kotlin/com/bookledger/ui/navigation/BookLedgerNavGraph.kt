@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -70,7 +70,7 @@ private data class TopTab(
 )
 
 private val topTabs = listOf(
-    TopTab(Routes.HOME, "서재", Icons.Outlined.LibraryBooks),
+    TopTab(Routes.HOME, "서재", Icons.AutoMirrored.Outlined.LibraryBooks),
     TopTab(Routes.STATS, "통계", Icons.Outlined.BarChart),
     TopTab(Routes.SETTINGS, "설정", Icons.Outlined.Settings)
 )
