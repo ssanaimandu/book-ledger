@@ -21,6 +21,9 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class HomeServerClient(
     private val httpClient: HttpClient,
@@ -60,6 +63,33 @@ class HomeServerClient(
         }
         ensureSuccess(response)
         json.decodeFromString(HomeServerClientConfigDto.serializer(), response.bodyAsText())
+    }
+
+    suspend fun loginWithGoogle(
+        baseUrl: String,
+        idToken: String
+    ): Result<GoogleAuthResponseDto> = runCatching {
+        val normalizedUrl = baseUrl.trim().ifBlank { HomeServerConfig.DEFAULT_BASE_URL }.trimEnd('/')
+        require(normalizedUrl.startsWith("https://", ignoreCase = true) && normalizedUrl.length > "https://".length) {
+            "서버 주소는 https:// 로 시작해야 합니다."
+        }
+        val response = httpClient.post("$normalizedUrl/api/auth/google") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(GoogleAuthRequestDto.serializer(), GoogleAuthRequestDto(idToken = idToken)))
+        }
+        if (!response.status.isSuccess()) {
+            val rawBody = runCatching { response.bodyAsText() }.getOrDefault("")
+            val serverDetail = runCatching {
+                json.parseToJsonElement(rawBody).jsonObject["detail"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull()
+            val message = serverDetail?.takeIf { it.isNotBlank() }
+                ?: "Google 로그인 실패 (HTTP ${response.status.value})"
+            throw HomeServerHttpException(
+                statusCode = response.status.value,
+                message = message
+            )
+        }
+        json.decodeFromString(GoogleAuthResponseDto.serializer(), response.bodyAsText())
     }
 
     suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = runCatching {

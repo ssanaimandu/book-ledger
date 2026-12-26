@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 USER_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
+DEFAULT_GOOGLE_OAUTH_CLIENT_ID = "994423241181-p0lfalpfak9j3mrercgvfi6shvpsk6u3.apps.googleusercontent.com"
 
 
 def parse_user_tokens(default_token: str, raw_user_tokens: str) -> dict[str, str]:
@@ -38,6 +39,7 @@ class Settings:
     litellm_report_model: str = "book-report-text"
     nl_api_key: str = ""
     google_books_api_key: str = ""
+    google_oauth_client_id: str = DEFAULT_GOOGLE_OAUTH_CLIENT_ID
     data_dir: Path = Path("/app/data")
     max_backup_snapshots: int = 30
     max_upload_bytes: int = 5 * 1024 * 1024
@@ -85,6 +87,7 @@ class Settings:
             litellm_report_model=os.getenv("LITELLM_REPORT_MODEL", "book-report-text").strip() or "book-report-text",
             nl_api_key=os.getenv("NL_API_KEY", "").strip(),
             google_books_api_key=os.getenv("GOOGLE_BOOKS_API_KEY", "").strip(),
+            google_oauth_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID", DEFAULT_GOOGLE_OAUTH_CLIENT_ID).strip(),
             data_dir=Path(os.getenv("DATA_DIR", "/app/data")),
             max_backup_snapshots=max(1, int(os.getenv("MAX_BACKUP_SNAPSHOTS", "30"))),
             max_upload_bytes=max(1024, int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))),

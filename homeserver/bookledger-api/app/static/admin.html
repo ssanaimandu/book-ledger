@@ -133,11 +133,15 @@
               <label for="newUserName">표시 이름</label>
               <input id="newUserName" type="text" placeholder="예: 아내" maxlength="60" required />
             </div>
+            <div class="field">
+              <label for="newUserEmail">Google 이메일 (선택)</label>
+              <input id="newUserEmail" type="text" placeholder="예: wife@gmail.com" maxlength="120" />
+            </div>
             <button type="submit">가족 토큰 발급</button>
           </form>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>이름</th><th>구분</th><th>토큰</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr></thead>
+              <thead><tr><th>ID</th><th>이름</th><th>구분</th><th>Google 이메일</th><th>토큰</th><th>상태</th><th>마지막 사용</th><th>작업</th></tr></thead>
               <tbody id="usersBody"></tbody>
             </table>
           </div>
@@ -476,6 +480,9 @@
         const srcTd = document.createElement("td");
         srcTd.append(makeBadge(u.source === "env" ? ".env" : "웹 관리", u.source === "env" ? "env" : ""));
 
+        const emailTd = makeCell(u.googleEmail || "-");
+        emailTd.style.fontSize = "12px";
+
         const tokTd = document.createElement("td");
         tokTd.style.minWidth = "210px";
         const tokWrap = document.createElement("div"); tokWrap.className = "actions";
@@ -493,10 +500,27 @@
 
         const stTd = document.createElement("td");
         stTd.append(makeBadge(u.isActive ? "활성" : "비활성", u.isActive ? "ok" : "err"));
-        tr.append(srcTd, tokTd, stTd, makeCell(fmtTime(u.lastUsedAt)));
+        tr.append(srcTd, emailTd, tokTd, stTd, makeCell(fmtTime(u.lastUsedAt)));
 
         const actTd = document.createElement("td");
         const box = document.createElement("div"); box.className = "actions";
+        if (u.userId === "default" || u.source !== "env") {
+          const emailBtn = document.createElement("button"); emailBtn.className = "ghost sm"; emailBtn.textContent = "Gmail";
+          emailBtn.onclick = async () => {
+            const input = prompt(u.userId + " 계정에 연결할 Google 이메일 (빈칸 입력 시 연결 해제)", u.googleEmail || "");
+            if (input === null) return;
+            const trimmed = input.trim();
+            try {
+              await api("/admin/api/users/" + encodeURIComponent(u.userId), {
+                method: "PATCH",
+                body: JSON.stringify(trimmed ? { googleEmail: trimmed } : { clearGoogleEmail: true }),
+              });
+              toast(trimmed ? (u.userId + " Gmail 연결을 저장했습니다.") : (u.userId + " Gmail 연결을 해제했습니다."));
+              loadAll();
+            } catch (e) { toast(e.message); }
+          };
+          box.append(emailBtn);
+        }
         if (u.token && !u.token.endsWith("...")) {
           const qrBtn = document.createElement("button"); qrBtn.className = "ghost sm"; qrBtn.textContent = "QR";
           qrBtn.onclick = () => openTokenModal(u.userId + " 온보딩 QR", u.userId, u.token);
@@ -555,6 +579,7 @@
       const labels = {
         nl_api_key: ["국립중앙도서관 API 키 (NL_API_KEY)", "password"],
         google_books_api_key: ["Google Books API 키 (선택)", "password"],
+        google_oauth_client_id: ["Google OAuth 웹 클라이언트 ID", "text"],
         max_backup_snapshots: ["사용자별 백업 보존 개수", "number"],
         max_backup_bytes: ["백업 업로드 상한 (Bytes)", "number"],
         max_upload_bytes: ["표지 이미지 업로드 상한 (Bytes)", "number"],
@@ -729,9 +754,13 @@
       try {
         const r = await api("/admin/api/users", {
           method: "POST",
-          body: JSON.stringify({ userId: el("newUserId").value.trim(), displayName: el("newUserName").value.trim() }),
+          body: JSON.stringify({
+            userId: el("newUserId").value.trim(),
+            displayName: el("newUserName").value.trim(),
+            googleEmail: el("newUserEmail").value.trim() || null,
+          }),
         });
-        el("newUserId").value = ""; el("newUserName").value = "";
+        el("newUserId").value = ""; el("newUserName").value = ""; el("newUserEmail").value = "";
         openTokenModal(r.user.userId + " (" + r.user.displayName + ") 토큰 발급", r.user.userId, r.token);
         loadAll();
       } catch (err) { toast(err.message); }

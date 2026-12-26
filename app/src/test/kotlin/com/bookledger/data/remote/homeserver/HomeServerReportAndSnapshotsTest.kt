@@ -85,4 +85,42 @@ class HomeServerReportAndSnapshotsTest {
         assertEquals("wife", res.getOrThrow().userId)
         assertEquals("server-nl-key-123", res.getOrThrow().nlApiKey)
     }
+
+    @Test
+    fun loginWithGoogleReturnsTokenAndSurfacesServerErrorDetail() = runTest {
+        val okEngine = MockEngine { req ->
+            assertEquals("/api/auth/google", req.url.encodedPath)
+            respond(
+                content = """{"userId":"wife","displayName":"아내","email":"wife@gmail.com","apiToken":"bl-wife-tok","nlApiKey":"nl-abc"}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val okClient = HomeServerClient(
+            httpClient = HttpClient(okEngine),
+            visionHttpClient = HttpClient(okEngine),
+            configProvider = { cfg }
+        )
+        val okRes = okClient.loginWithGoogle(cfg.baseUrl, "fake-id-token")
+        assertTrue(okRes.isSuccess)
+        assertEquals("wife", okRes.getOrThrow().userId)
+        assertEquals("bl-wife-tok", okRes.getOrThrow().apiToken)
+        assertEquals("nl-abc", okRes.getOrThrow().nlApiKey)
+
+        val errEngine = MockEngine {
+            respond(
+                content = """{"detail":"등록되지 않은 Google 계정입니다 (x@gmail.com)."}""",
+                status = HttpStatusCode.Forbidden,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val errClient = HomeServerClient(
+            httpClient = HttpClient(errEngine),
+            visionHttpClient = HttpClient(errEngine),
+            configProvider = { cfg }
+        )
+        val errRes = errClient.loginWithGoogle(cfg.baseUrl, "fake-id-token")
+        assertTrue(errRes.isFailure)
+        assertTrue(errRes.exceptionOrNull()?.message?.contains("등록되지 않은 Google 계정") == true)
+    }
 }

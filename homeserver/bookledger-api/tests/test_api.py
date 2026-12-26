@@ -703,6 +703,84 @@ class BookLedgerApiTests(unittest.TestCase):
             self.assertTrue(info["resetAdminPasswordActive"])
             self.assertFalse(info["passwordOverridden"])
 
+    def test_google_oauth_login_and_admin_email_binding(self) -> None:
+        async def fake_verifier(token: str, client_id: str):
+            mapping = {
+                "valid-wife-id-token-123456": {"email": "Wife@Gmail.com", "name": "아내"},
+                "valid-owner-id-token-123456": {"email": "owner@gmail.com", "name": "주인"},
+                "unregistered-id-token-123456": {"email": "stranger@gmail.com", "name": "외부인"},
+            }
+            if token not in mapping:
+                raise ValueError("invalid token")
+            return mapping[token]
+
+        settings = Settings(
+            api_token="default-tok",
+            admin_password="admin-password-google",
+            nl_api_key="server-nl-key-xyz",
+            google_oauth_client_id="test-client-id.apps.googleusercontent.com",
+            data_dir=Path(self._tmp.name) / "google_auth",
+        )
+        app = create_app(
+            settings=settings,
+            lookup_service=self.lookup,
+            litellm_client=self.litellm,
+            google_token_verifier=fake_verifier,
+        )
+        with TestClient(app) as client:
+            self.assertTrue(client.get("/api/health").json()["google_oauth_configured"])
+            self.assertEqual(
+                client.post("/admin/api/login", json={"password": "admin-password-google"}).status_code,
+                200,
+            )
+
+            created = client.post(
+                "/admin/api/users",
+                json={"userId": "wife", "displayName": "아내", "googleEmail": "wife@gmail.com"},
+            )
+            self.assertEqual(created.status_code, 201)
+            wife_tok = created.json()["token"]
+            self.assertEqual(created.json()["user"]["googleEmail"], "wife@gmail.com")
+
+            # Bind default admin account to owner@gmail.com
+            self.assertEqual(
+                client.patch("/admin/api/users/default", json={"googleEmail": "owner@gmail.com"}).status_code,
+                200,
+            )
+
+            # Duplicate email rejected
+            dup = client.post(
+                "/admin/api/users",
+                json={"userId": "kid", "displayName": "아이", "googleEmail": "owner@gmail.com"},
+            )
+            self.assertEqual(dup.status_code, 409)
+
+            # Valid wife login (case-insensitive email match)
+            r_wife = client.post("/api/auth/google", json={"idToken": "valid-wife-id-token-123456"})
+            self.assertEqual(r_wife.status_code, 200)
+            self.assertEqual(r_wife.json()["userId"], "wife")
+            self.assertEqual(r_wife.json()["apiToken"], wife_tok)
+            self.assertEqual(r_wife.json()["nlApiKey"], "server-nl-key-xyz")
+
+            # Valid default owner login
+            r_owner = client.post("/api/auth/google", json={"idToken": "valid-owner-id-token-123456"})
+            self.assertEqual(r_owner.status_code, 200)
+            self.assertEqual(r_owner.json()["userId"], "default")
+            self.assertEqual(r_owner.json()["apiToken"], "default-tok")
+
+            # Unregistered email -> 403
+            r_stranger = client.post("/api/auth/google", json={"idToken": "unregistered-id-token-123456"})
+            self.assertEqual(r_stranger.status_code, 403)
+
+            # Invalid token -> 401
+            r_bad = client.post("/api/auth/google", json={"idToken": "totally-invalid-token-123456"})
+            self.assertEqual(r_bad.status_code, 401)
+
+            # Disabled user -> 403
+            self.assertEqual(client.patch("/admin/api/users/wife", json={"isActive": False}).status_code, 200)
+            r_disabled = client.post("/api/auth/google", json={"idToken": "valid-wife-id-token-123456"})
+            self.assertEqual(r_disabled.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

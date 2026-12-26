@@ -65,6 +65,7 @@ class Database:
                 token_hash TEXT NOT NULL UNIQUE,
                 token_prefix TEXT NOT NULL,
                 token_plain TEXT,
+                google_email TEXT,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER
@@ -154,6 +155,8 @@ class Database:
             user_cols = {row["name"] for row in await cur.fetchall()}
         if user_cols and "token_plain" not in user_cols:
             await conn.execute("ALTER TABLE users ADD COLUMN token_plain TEXT")
+        if user_cols and "google_email" not in user_cols:
+            await conn.execute("ALTER TABLE users ADD COLUMN google_email TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -409,14 +412,16 @@ class Database:
         token_hash: str,
         token_prefix: str,
         token_plain: str,
+        google_email: str | None = None,
     ) -> dict[str, Any]:
         now = int(time.time())
+        clean_email = (google_email or "").strip().lower() or None
         await self.conn.execute(
             """
-            INSERT INTO users (user_id, display_name, token_hash, token_prefix, token_plain, is_active, created_at, last_used_at)
-            VALUES (?, ?, ?, ?, ?, 1, ?, NULL)
+            INSERT INTO users (user_id, display_name, token_hash, token_prefix, token_plain, google_email, is_active, created_at, last_used_at)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)
             """,
-            (user_id, display_name, token_hash, token_prefix, token_plain, now),
+            (user_id, display_name, token_hash, token_prefix, token_plain, clean_email, now),
         )
         await self.conn.commit()
         return {
@@ -424,6 +429,7 @@ class Database:
             "displayName": display_name,
             "tokenPrefix": token_prefix,
             "token": token_plain,
+            "googleEmail": clean_email,
             "isActive": True,
             "createdAt": now,
             "lastUsedAt": None,
@@ -433,7 +439,7 @@ class Database:
     async def list_users(self) -> list[dict[str, Any]]:
         async with self.conn.execute(
             """
-            SELECT user_id, display_name, token_prefix, token_plain, is_active, created_at, last_used_at
+            SELECT user_id, display_name, token_prefix, token_plain, google_email, is_active, created_at, last_used_at
             FROM users
             ORDER BY created_at ASC, user_id ASC
             """
@@ -445,6 +451,7 @@ class Database:
                 "displayName": r["display_name"],
                 "tokenPrefix": r["token_prefix"],
                 "token": r["token_plain"] or r["token_prefix"],
+                "googleEmail": r["google_email"],
                 "isActive": bool(r["is_active"]),
                 "createdAt": int(r["created_at"]),
                 "lastUsedAt": int(r["last_used_at"]) if r["last_used_at"] is not None else None,
@@ -452,6 +459,39 @@ class Database:
             }
             for r in rows
         ]
+
+    async def get_user_by_google_email(self, email: str) -> dict[str, Any] | None:
+        clean_email = email.strip().lower()
+        if not clean_email:
+            return None
+        async with self.conn.execute(
+            """
+            SELECT user_id, display_name, token_plain, is_active, google_email
+            FROM users
+            WHERE LOWER(google_email) = LOWER(?)
+            LIMIT 1
+            """,
+            (clean_email,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "userId": row["user_id"],
+            "displayName": row["display_name"],
+            "tokenPlain": row["token_plain"],
+            "isActive": bool(row["is_active"]),
+            "googleEmail": row["google_email"],
+        }
+
+    async def update_user_google_email(self, user_id: str, google_email: str | None) -> bool:
+        clean_email = (google_email or "").strip().lower() or None
+        cur = await self.conn.execute(
+            "UPDATE users SET google_email = ? WHERE user_id = ?",
+            (clean_email, user_id),
+        )
+        await self.conn.commit()
+        return cur.rowcount > 0
 
     async def get_user_by_token_hash(self, token_hash: str) -> dict[str, Any] | None:
         async with self.conn.execute(

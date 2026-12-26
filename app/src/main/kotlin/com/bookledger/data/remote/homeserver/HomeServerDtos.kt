@@ -7,6 +7,20 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class GoogleAuthRequestDto(
+    val idToken: String
+)
+
+@Serializable
+data class GoogleAuthResponseDto(
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val apiToken: String = "",
+    val nlApiKey: String = ""
+)
+
+@Serializable
 data class HomeServerClientConfigDto(
     val userId: String? = null,
     val nlApiKey: String = ""

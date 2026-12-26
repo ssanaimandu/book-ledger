@@ -30,6 +30,7 @@ data class SettingsUiState(
     val apiKeys: ApiKeysConfig = ApiKeysConfig(),
     val homeServerConfig: HomeServerConfig = HomeServerConfig(),
     val isTestingHomeServer: Boolean = false,
+    val isSigningInWithGoogle: Boolean = false,
     val homeServerTestMessage: String? = null,
     val isHomeServerBackupRunning: Boolean = false,
     val showHomeServerBackupDialog: Boolean = false,
@@ -97,6 +98,58 @@ class SettingsViewModel(
             } else {
                 _effects.send(SettingsUiEffect.ShowSnackbar("홈서버 설정을 저장했습니다."))
             }
+        }
+    }
+
+    fun signInWithGoogleIdToken(baseUrl: String, idToken: String) {
+        val client = homeServerClient ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSigningInWithGoogle = true, homeServerTestMessage = null) }
+            homeServerCircuitBreaker?.reset()
+            client.loginWithGoogle(baseUrl, idToken).fold(
+                onSuccess = { res ->
+                    val normalizedUrl = baseUrl.trim().ifBlank { HomeServerConfig.DEFAULT_BASE_URL }.trimEnd('/')
+                    userPreferences.saveHomeServerConfig(
+                        HomeServerConfig(
+                            enabled = true,
+                            baseUrl = normalizedUrl,
+                            apiToken = res.apiToken
+                        )
+                    )
+                    val syncedKey = res.nlApiKey.trim()
+                    val syncText = if (syncedKey.isNotEmpty()) {
+                        userPreferences.saveNlApiKey(syncedKey)
+                        " · NL API 키 동기화됨"
+                    } else {
+                        ""
+                    }
+                    val msg = "Google 로그인 완료 (${res.displayName} · ${res.email})$syncText"
+                    _uiState.update {
+                        it.copy(
+                            isSigningInWithGoogle = false,
+                            homeServerTestMessage = msg
+                        )
+                    }
+                    _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+                },
+                onFailure = { error ->
+                    val msg = error.message ?: "Google 로그인에 실패했습니다."
+                    _uiState.update {
+                        it.copy(
+                            isSigningInWithGoogle = false,
+                            homeServerTestMessage = msg
+                        )
+                    }
+                    _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+                }
+            )
+        }
+    }
+
+    fun onGoogleSignInError(message: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(homeServerTestMessage = message) }
+            _effects.send(SettingsUiEffect.ShowSnackbar(message))
         }
     }
 

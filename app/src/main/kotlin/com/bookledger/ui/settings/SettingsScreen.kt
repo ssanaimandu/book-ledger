@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.NetworkCheck
@@ -48,7 +49,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -106,10 +109,13 @@ fun SettingsScreen(
             HomeServerCard(
                 savedConfig = state.homeServerConfig,
                 isTesting = state.isTestingHomeServer,
+                isSigningInWithGoogle = state.isSigningInWithGoogle,
                 testMessage = state.homeServerTestMessage,
                 isBackupRunning = state.isHomeServerBackupRunning,
                 onSave = viewModel::saveHomeServerConfig,
                 onTestConnection = viewModel::testHomeServerConnection,
+                onGoogleSignIn = viewModel::signInWithGoogleIdToken,
+                onGoogleSignInError = viewModel::onGoogleSignInError,
                 onBackupNow = viewModel::requestHomeServerBackupDialog,
                 onRequestRestore = viewModel::requestHomeServerRestoreDialog
             )
@@ -448,10 +454,13 @@ private fun EncryptedRestorePassphraseDialog(
 private fun HomeServerCard(
     savedConfig: HomeServerConfig,
     isTesting: Boolean,
+    isSigningInWithGoogle: Boolean,
     testMessage: String?,
     isBackupRunning: Boolean,
     onSave: (HomeServerConfig) -> Unit,
     onTestConnection: (HomeServerConfig) -> Unit,
+    onGoogleSignIn: (String, String) -> Unit,
+    onGoogleSignInError: (String) -> Unit,
     onBackupNow: () -> Unit,
     onRequestRestore: () -> Unit
 ) {
@@ -460,6 +469,8 @@ private fun HomeServerCard(
     var apiToken by remember(savedConfig.apiToken) { mutableStateOf(savedConfig.apiToken) }
     var showToken by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
+    var isLaunchingGoogle by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val qrPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -509,6 +520,35 @@ private fun HomeServerCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Button(
+                onClick = {
+                    isLaunchingGoogle = true
+                    coroutineScope.launch {
+                        val result = GoogleSignInHelper.requestIdToken(context)
+                        isLaunchingGoogle = false
+                        when (result) {
+                            is GoogleSignInResult.Success -> onGoogleSignIn(baseUrl, result.idToken)
+                            GoogleSignInResult.Cancelled -> Unit
+                            is GoogleSignInResult.Error -> onGoogleSignInError(result.message)
+                        }
+                    }
+                },
+                enabled = !isLaunchingGoogle && !isSigningInWithGoogle && draftConfig.hasValidHttpsUrl,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isLaunchingGoogle || isSigningInWithGoogle) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Icon(Icons.Outlined.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("Google 계정으로 홈서버 연동")
+            }
 
             OutlinedButton(
                 onClick = {

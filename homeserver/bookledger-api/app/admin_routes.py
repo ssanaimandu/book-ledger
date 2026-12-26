@@ -24,6 +24,7 @@ from app.auth import (
 )
 from app.config import USER_ID_RE, Settings
 from app.db import Database
+from app.services.google_auth import normalize_google_email
 from app.services.runtime_config import ALLOWED_RUNTIME_KEYS, SECRET_KEYS, RuntimeConfigProvider
 from app.services.webhook import send_webhook
 
@@ -38,10 +39,13 @@ class LoginRequest(BaseModel):
 class CreateUserRequest(BaseModel):
     userId: str = Field(..., min_length=1, max_length=32)
     displayName: str = Field(..., min_length=1, max_length=60)
+    googleEmail: str | None = Field(default=None, max_length=120)
 
 
 class PatchUserRequest(BaseModel):
-    isActive: bool
+    isActive: bool | None = None
+    googleEmail: str | None = Field(default=None, max_length=120)
+    clearGoogleEmail: bool = False
 
 
 class ChangePasswordRequest(BaseModel):
@@ -148,12 +152,14 @@ def build_admin_router(
 
     @router.get("/admin/api/users", dependencies=[Depends(require_admin)])
     async def admin_list_users() -> dict[str, Any]:
+        default_google_email = runtime_cfg.effective.default_user_google_email or None
         env_list = [
             {
                 "userId": uid,
                 "displayName": "기본 관리자(.env)" if uid == "default" else f"{uid} (.env)",
                 "tokenPrefix": f"{tok[:6]}..." if len(tok) > 6 else "****",
                 "token": tok,
+                "googleEmail": default_google_email if uid == "default" else None,
                 "isActive": True,
                 "createdAt": None,
                 "lastUsedAt": None,
@@ -207,6 +213,24 @@ def build_admin_router(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"'{user_id}'는 .env에 이미 정의된 사용자입니다.",
             )
+        try:
+            google_email = normalize_google_email(body.googleEmail)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        if google_email:
+            if google_email == runtime_cfg.effective.default_user_google_email:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"'{google_email}'는 이미 기본 관리자 계정에 연결되어 있습니다.",
+                )
+            existing = await db.get_user_by_google_email(google_email)
+            if existing is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"'{google_email}'는 이미 '{existing['userId']}' 계정에 연결되어 있습니다.",
+                )
+
         token = generate_user_token()
         try:
             user = await db.create_user(
@@ -215,6 +239,7 @@ def build_admin_router(
                 token_hash=hash_token(token),
                 token_prefix=f"{token[:7]}...",
                 token_plain=token,
+                google_email=google_email,
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(
@@ -225,15 +250,68 @@ def build_admin_router(
 
     @router.patch("/admin/api/users/{user_id}", dependencies=[Depends(require_admin)])
     async def admin_patch_user(user_id: str, body: PatchUserRequest) -> dict[str, Any]:
+        wants_email_update = body.clearGoogleEmail or body.googleEmail is not None
+        new_email: str | None = None
+        if wants_email_update:
+            if body.clearGoogleEmail:
+                new_email = None
+            else:
+                try:
+                    new_email = normalize_google_email(body.googleEmail)
+                except ValueError as exc:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
         if user_id in env_users:
+            if body.isActive is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=".env 계정의 활성 상태는 웹 UI에서 변경할 수 없습니다.",
+                )
+            if user_id == "default" and wants_email_update:
+                if new_email:
+                    existing = await db.get_user_by_google_email(new_email)
+                    if existing is not None:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail=f"'{new_email}'는 이미 '{existing['userId']}' 계정에 연결되어 있습니다.",
+                        )
+                    await db.set_runtime_settings({"default_user_google_email": new_email})
+                else:
+                    await db.delete_runtime_setting("default_user_google_email")
+                await runtime_cfg.reload()
+                return {"ok": True, "userId": user_id, "googleEmail": new_email}
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=".env 계정은 웹 UI에서 변경할 수 없습니다.",
             )
-        updated = await db.update_user_active(user_id, body.isActive)
-        if not updated:
+
+        updated_any = False
+        if wants_email_update:
+            if new_email:
+                if new_email == runtime_cfg.effective.default_user_google_email:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"'{new_email}'는 이미 기본 관리자 계정에 연결되어 있습니다.",
+                    )
+                existing = await db.get_user_by_google_email(new_email)
+                if existing is not None and existing["userId"] != user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"'{new_email}'는 이미 '{existing['userId']}' 계정에 연결되어 있습니다.",
+                    )
+            updated_any = await db.update_user_google_email(user_id, new_email) or updated_any
+
+        if body.isActive is not None:
+            updated_any = await db.update_user_active(user_id, body.isActive) or updated_any
+
+        if not updated_any:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="사용자를 찾을 수 없습니다.")
-        return {"ok": True, "userId": user_id, "isActive": body.isActive}
+        return {
+            "ok": True,
+            "userId": user_id,
+            **({"isActive": body.isActive} if body.isActive is not None else {}),
+            **({"googleEmail": new_email} if wants_email_update else {}),
+        }
 
     @router.post("/admin/api/users/{user_id}/rotate", dependencies=[Depends(require_admin)])
     async def admin_rotate_user_token(user_id: str) -> dict[str, Any]:
@@ -387,6 +465,14 @@ def build_admin_router(
                         detail="올바른 모델 별칭 형식이 아닙니다.",
                     )
                 to_save[key] = model
+            elif key == "google_oauth_client_id":
+                cid = str(raw_val or "").strip()
+                if cid and not re.match(r"^[a-zA-Z0-9._-]{10,200}$", cid):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="올바른 Google OAuth 클라이언트 ID 형식이 아닙니다.",
+                    )
+                to_save[key] = cid
             elif key in ("vision_model_priority", "report_model_priority"):
                 raw_items = (
                     raw_val

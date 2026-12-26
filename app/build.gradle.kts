@@ -22,8 +22,8 @@ android {
         applicationId = "com.bookledger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.2.0-rc.2"
+        versionCode = 7
+        versionName = "1.2.0-rc.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -142,6 +142,11 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.okhttp)
+
+    // Google Sign-In (Credential Manager)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
 
     // Unit & Integration Tests (JUnit 5 + Vintage for Robolectric)
     testImplementation(libs.junit)

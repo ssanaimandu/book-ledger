@@ -9,7 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
@@ -22,12 +22,14 @@ from app.auth import (
     AdminSessionManager,
     SlidingWindowRateLimiter,
     extract_bearer_token,
+    generate_user_token,
     hash_token,
     resolve_optional_user,
 )
 from app.config import Settings
 from app.db import Database
 from app.services.book_lookup import BookLookupService, normalize_isbn13
+from app.services.google_auth import verify_google_id_token
 from app.services.litellm_client import LiteLLMClient
 from app.services.runtime_config import RuntimeConfigProvider
 from app.services.webhook import send_webhook
@@ -45,6 +47,10 @@ FORMAT_TO_MEDIA_TYPE = {
     "PNG": ("image/png", ".png"),
     "WEBP": ("image/webp", ".webp"),
 }
+
+
+class GoogleAuthRequest(BaseModel):
+    idToken: str = Field(..., min_length=20, max_length=8192)
 
 
 class MonthlyReportRequest(BaseModel):
@@ -92,6 +98,7 @@ def create_app(
     settings: Settings | None = None,
     lookup_service: BookLookupService | None = None,
     litellm_client: LiteLLMClient | None = None,
+    google_token_verifier: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
     db = Database(cfg.db_path, cfg.backups_dir, cfg.covers_dir)
@@ -102,6 +109,7 @@ def create_app(
     )
     rate_limiter = SlidingWindowRateLimiter(window_seconds=60.0)
     env_user_tokens = cfg.resolved_user_tokens()
+    token_verifier = google_token_verifier or verify_google_id_token
 
     state: dict[str, Any] = {
         "http": None,
@@ -248,10 +256,81 @@ def create_app(
             "version": cfg.app_version,
             "litellm": litellm_status,
             "nl_api_configured": bool(runtime_cfg.effective.nl_api_key),
+            "google_oauth_configured": bool(runtime_cfg.effective.google_oauth_client_id),
             "authenticated": authenticated,
             "userId": user_id,
             "timestamp": datetime.now(KST).isoformat(timespec="seconds"),
         }
+
+    @app.post("/api/auth/google")
+    async def auth_with_google(body: GoogleAuthRequest, request: Request) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "unknown"
+        rate_limiter.check(f"google_auth:{client_ip}", limit=15)
+
+        eff = runtime_cfg.effective
+        if not eff.google_oauth_client_id:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Google OAuth 클라이언트 ID가 설정되지 않았습니다.",
+            )
+
+        try:
+            verified = await token_verifier(body.idToken, eff.google_oauth_client_id)
+        except Exception as exc:
+            request.state.log_detail = "google verify failed"
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Google 로그인 검증에 실패했습니다.",
+            ) from exc
+
+        email = str(verified.get("email") or "").strip().lower()
+        if not email:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Google 계정 이메일을 확인할 수 없습니다.",
+            )
+
+        db_user = await db.get_user_by_google_email(email)
+        if db_user is not None:
+            if not db_user["isActive"]:
+                request.state.user_id = db_user["userId"]
+                request.state.log_detail = f"google disabled:{email}"
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="비활성화된 가족 계정입니다.",
+                )
+            token = db_user.get("tokenPlain")
+            if not token:
+                token = generate_user_token()
+                await db.rotate_user_token(db_user["userId"], hash_token(token), f"{token[:7]}...", token)
+            await db.touch_user_last_used(db_user["userId"])
+            request.state.user_id = db_user["userId"]
+            request.state.log_detail = f"google:{email}"
+            return {
+                "userId": db_user["userId"],
+                "displayName": db_user["displayName"],
+                "email": email,
+                "apiToken": token,
+                "nlApiKey": eff.nl_api_key,
+            }
+
+        default_email = eff.default_user_google_email.strip().lower()
+        if default_email and email == default_email and env_user_tokens.get("default"):
+            request.state.user_id = "default"
+            request.state.log_detail = f"google:{email}"
+            return {
+                "userId": "default",
+                "displayName": "기본 관리자",
+                "email": email,
+                "apiToken": env_user_tokens["default"],
+                "nlApiKey": eff.nl_api_key,
+            }
+
+        request.state.log_detail = f"google unregistered:{email}"
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"등록되지 않은 Google 계정입니다 ({email}). 홈서버 관리자 화면(/admin)에서 가족 계정에 이 이메일을 등록해 주세요.",
+        )
 
     @app.get("/api/client-config")
     async def get_client_config(user_id: str = Depends(require_auth)) -> dict[str, Any]:

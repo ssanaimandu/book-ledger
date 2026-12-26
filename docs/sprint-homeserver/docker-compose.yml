@@ -66,6 +66,7 @@ services:
       - LITELLM_VISION_MODEL=book-cover-vision
       - NL_API_KEY=${NL_API_KEY:-}
       - GOOGLE_BOOKS_API_KEY=${GOOGLE_BOOKS_API_KEY:-}
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-994423241181-p0lfalpfak9j3mrercgvfi6shvpsk6u3.apps.googleusercontent.com}
       - DATA_DIR=/app/data
       - MAX_BACKUP_SNAPSHOTS=30
       - MAX_UPLOAD_BYTES=5242880
