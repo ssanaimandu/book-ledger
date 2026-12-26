@@ -72,7 +72,6 @@ class BookLedgerViewModelFactory(
 
         modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(
             userPreferences = container.userPreferences,
-            backupManager = container.backupManager,
             bookLookupDataSource = container.bookLookupDataSource,
             homeServerClient = container.homeServerClient,
             homeServerCircuitBreaker = container.homeServerCircuitBreaker,

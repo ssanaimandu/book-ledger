@@ -1,11 +1,8 @@
 package com.bookledger.ui.settings
 
-import android.content.Context
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bookledger.BuildConfig
-import com.bookledger.data.backup.BackupManager
 import com.bookledger.data.backup.HomeServerBackupOutcome
 import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
@@ -38,12 +35,10 @@ data class SettingsUiState(
     val isLoadingSnapshots: Boolean = false,
     val serverSnapshots: List<HomeServerBackupSnapshotDto> = emptyList(),
     val selectedSnapshotFilename: String? = null,
-    val isBackupRunning: Boolean = false,
     val isTestingApi: Boolean = false,
     val apiTestMessage: String? = null,
     val appVersion: String = BuildConfig.VERSION_NAME,
-    val dbSchemaVersion: Int = BookLedgerDatabase.SCHEMA_VERSION,
-    val pendingRestoreUri: Uri? = null
+    val dbSchemaVersion: Int = BookLedgerDatabase.SCHEMA_VERSION
 )
 
 sealed interface SettingsUiEffect {
@@ -52,7 +47,6 @@ sealed interface SettingsUiEffect {
 
 class SettingsViewModel(
     private val userPreferences: UserPreferencesRepository,
-    private val backupManager: BackupManager,
     private val bookLookupDataSource: BookLookupDataSource,
     private val homeServerClient: HomeServerClient? = null,
     private val homeServerCircuitBreaker: HomeServerCircuitBreaker? = null,
@@ -317,53 +311,6 @@ class SettingsViewModel(
         viewModelScope.launch {
             userPreferences.saveApiKeys(config)
             _effects.send(SettingsUiEffect.ShowSnackbar("국립중앙도서관 API 키를 저장했습니다."))
-        }
-    }
-
-    fun exportBackup(context: Context, uri: Uri) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBackupRunning = true) }
-            backupManager.exportToUri(context, uri).fold(
-                onSuccess = { counts ->
-                    _effects.send(
-                        SettingsUiEffect.ShowSnackbar(
-                            "백업 완료: 도서 ${counts.books}권, 기록 ${counts.readingLogs}건"
-                        )
-                    )
-                },
-                onFailure = { error ->
-                    _effects.send(SettingsUiEffect.ShowSnackbar("백업 실패: ${error.message}"))
-                }
-            )
-            _uiState.update { it.copy(isBackupRunning = false) }
-        }
-    }
-
-    fun requestRestoreConfirmation(uri: Uri) {
-        _uiState.update { it.copy(pendingRestoreUri = uri) }
-    }
-
-    fun cancelRestore() {
-        _uiState.update { it.copy(pendingRestoreUri = null) }
-    }
-
-    fun confirmRestore(context: Context) {
-        val uri = _uiState.value.pendingRestoreUri ?: return
-        _uiState.update { it.copy(pendingRestoreUri = null, isBackupRunning = true) }
-        viewModelScope.launch {
-            backupManager.restoreFromUri(context, uri).fold(
-                onSuccess = { counts ->
-                    _effects.send(
-                        SettingsUiEffect.ShowSnackbar(
-                            "복원 완료: 도서 ${counts.books}권, 기록 ${counts.readingLogs}건"
-                        )
-                    )
-                },
-                onFailure = { error ->
-                    _effects.send(SettingsUiEffect.ShowSnackbar("복원 실패 (기존 데이터 유지): ${error.message}"))
-                }
-            )
-            _uiState.update { it.copy(isBackupRunning = false) }
         }
     }
 

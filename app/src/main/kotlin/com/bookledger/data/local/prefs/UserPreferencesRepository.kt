@@ -30,7 +30,7 @@ class UserPreferencesRepository(private val context: Context) {
     val homeServerConfig: Flow<HomeServerConfig> = context.dataStore.data
         .map { prefs ->
             HomeServerConfig(
-                enabled = prefs[KEY_HS_ENABLED] ?: false,
+                enabled = prefs[KEY_HS_ENABLED] ?: true,
                 baseUrl = prefs[KEY_HS_BASE_URL]?.takeIf { it.isNotBlank() } ?: HomeServerConfig.DEFAULT_BASE_URL,
                 apiToken = prefs[KEY_HS_API_TOKEN].orEmpty(),
                 autoBackupEnabled = prefs[KEY_HS_AUTO_BACKUP] ?: false,

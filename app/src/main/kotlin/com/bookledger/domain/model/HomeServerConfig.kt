@@ -1,7 +1,7 @@
 package com.bookledger.domain.model
 
 data class HomeServerConfig(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val baseUrl: String = DEFAULT_BASE_URL,
     val apiToken: String = "",
     val autoBackupEnabled: Boolean = false,

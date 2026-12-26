@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Visibility
@@ -67,7 +69,6 @@ import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.HomeServerConfig
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -77,20 +78,7 @@ fun SettingsScreen(
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) viewModel.exportBackup(context, uri)
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) viewModel.requestRestoreConfirmation(uri)
-    }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
@@ -124,77 +112,11 @@ fun SettingsScreen(
         item {
             ApiKeysCard(
                 savedKeys = state.apiKeys,
-                onSave = viewModel::saveApiKeys
+                isTestingApi = state.isTestingApi,
+                apiTestMessage = state.apiTestMessage,
+                onSave = viewModel::saveApiKeys,
+                onTestApi = viewModel::testBookApi
             )
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("도서 API 연결 테스트", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    OutlinedButton(
-                        onClick = viewModel::testBookApi,
-                        enabled = !state.isTestingApi
-                    ) {
-                        if (state.isTestingApi) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text("연결 확인")
-                    }
-                    state.apiTestMessage?.let { msg ->
-                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("데이터 백업 및 복원", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "단일 JSON 파일로 내보내거나 복원합니다. 복원 시 기존 데이터가 전체 교체됩니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                val timestamp = LocalDateTime.now()
-                                    .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-                                exportLauncher.launch("bookledger_backup_$timestamp.json")
-                            },
-                            enabled = !state.isBackupRunning,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("백업 내보내기")
-                        }
-                        OutlinedButton(
-                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                            enabled = !state.isBackupRunning,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("백업 복원")
-                        }
-                    }
-                    if (state.isBackupRunning) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    }
-                }
-            }
         }
 
         item {
@@ -237,24 +159,6 @@ fun SettingsScreen(
                 }
             }
         }
-    }
-
-    if (state.pendingRestoreUri != null) {
-        AlertDialog(
-            onDismissRequest = viewModel::cancelRestore,
-            title = { Text("백업 복원 확인") },
-            text = { Text("복원을 진행하면 현재 저장된 모든 도서와 독서 기록이 백업 파일의 내용으로 덮어씌워집니다. 계속할까요?") },
-            confirmButton = {
-                Button(onClick = { viewModel.confirmRestore(context) }) {
-                    Text("덮어쓰기 복원")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelRestore) {
-                    Text("취소")
-                }
-            }
-        )
     }
 
     if (state.showHomeServerBackupDialog) {
@@ -469,7 +373,9 @@ private fun HomeServerCard(
     var apiToken by remember(savedConfig.apiToken) { mutableStateOf(savedConfig.apiToken) }
     var showToken by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
     var isLaunchingGoogle by remember { mutableStateOf(false) }
+    val effectiveBaseUrl = baseUrl.trim().ifBlank { HomeServerConfig.DEFAULT_BASE_URL }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val qrPermissionLauncher = rememberLauncherForActivityResult(
@@ -528,13 +434,13 @@ private fun HomeServerCard(
                         val result = GoogleSignInHelper.requestIdToken(context)
                         isLaunchingGoogle = false
                         when (result) {
-                            is GoogleSignInResult.Success -> onGoogleSignIn(baseUrl, result.idToken)
+                            is GoogleSignInResult.Success -> onGoogleSignIn(effectiveBaseUrl, result.idToken)
                             GoogleSignInResult.Cancelled -> Unit
                             is GoogleSignInResult.Error -> onGoogleSignInError(result.message)
                         }
                     }
                 },
-                enabled = !isLaunchingGoogle && !isSigningInWithGoogle && draftConfig.hasValidHttpsUrl,
+                enabled = !isLaunchingGoogle && !isSigningInWithGoogle,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isLaunchingGoogle || isSigningInWithGoogle) {
@@ -550,70 +456,100 @@ private fun HomeServerCard(
                 Text("Google 계정으로 홈서버 연동")
             }
 
-            OutlinedButton(
-                onClick = {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) showQrScanner = true else qrPermissionLauncher.launch(Manifest.permission.CAMERA)
-                },
-                modifier = Modifier.fillMaxWidth()
+            if (testMessage != null) {
+                Text(testMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (savedConfig.isConfigured) {
+                Text(
+                    "홈서버 연동됨 (${savedConfig.normalizedBaseUrl})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvanced = !showAdvanced }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("관리자 QR 스캔으로 자동 입력")
+                Text(
+                    "직접 설정 (서버 주소 · API 토큰 · QR)",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Icon(
+                    imageVector = if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (showAdvanced) "접기" else "펼치기",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            OutlinedTextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-                label = { Text("서버 주소 (HTTPS)") },
-                placeholder = { Text("https://bookledger.tail11f7a2.ts.net") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = apiToken,
-                onValueChange = { apiToken = it },
-                label = { Text("API 토큰 (BOOKLEDGER_API_TOKEN)") },
-                placeholder = { Text("미설정") },
-                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { showToken = !showToken }) {
-                        Icon(
-                            imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = if (showToken) "토큰 숨기기" else "토큰 보기"
-                        )
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { onSave(draftConfig) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("설정 저장")
-                }
+            if (showAdvanced) {
                 OutlinedButton(
-                    onClick = { onTestConnection(draftConfig) },
-                    enabled = !isTesting && draftConfig.hasValidHttpsUrl,
-                    modifier = Modifier.weight(1f)
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) showQrScanner = true else qrPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isTesting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("연결 테스트")
+                    Text("관리자 QR 스캔으로 자동 입력")
                 }
-            }
-            testMessage?.let { msg ->
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("서버 주소 (HTTPS)") },
+                    placeholder = { Text(HomeServerConfig.DEFAULT_BASE_URL) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiToken,
+                    onValueChange = { apiToken = it },
+                    label = { Text("API 토큰 (BOOKLEDGER_API_TOKEN)") },
+                    placeholder = { Text("미설정") },
+                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showToken = !showToken }) {
+                            Icon(
+                                imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showToken) "토큰 숨기기" else "토큰 보기"
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onSave(draftConfig) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("설정 저장")
+                    }
+                    OutlinedButton(
+                        onClick = { onTestConnection(draftConfig) },
+                        enabled = !isTesting && draftConfig.hasValidHttpsUrl,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isTesting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("연결 테스트")
+                    }
+                }
             }
 
             HorizontalDivider()
@@ -648,7 +584,10 @@ private fun HomeServerCard(
 @Composable
 private fun ApiKeysCard(
     savedKeys: ApiKeysConfig,
-    onSave: (ApiKeysConfig) -> Unit
+    isTestingApi: Boolean,
+    apiTestMessage: String?,
+    onSave: (ApiKeysConfig) -> Unit,
+    onTestApi: () -> Unit
 ) {
     var nlKey by remember(savedKeys.nlApiKey) { mutableStateOf(savedKeys.nlApiKey) }
     var showKeys by remember { mutableStateOf(false) }
@@ -684,13 +623,29 @@ private fun ApiKeysCard(
                 showKeys = showKeys
             )
 
-            Button(
-                onClick = {
-                    onSave(ApiKeysConfig(nlApiKey = nlKey))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("API 키 저장")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSave(ApiKeysConfig(nlApiKey = nlKey)) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("API 키 저장")
+                }
+                OutlinedButton(
+                    onClick = onTestApi,
+                    enabled = !isTestingApi,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isTestingApi) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("연결 확인")
+                }
+            }
+            apiTestMessage?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
