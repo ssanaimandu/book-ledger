@@ -5,7 +5,6 @@ import com.bookledger.data.local.prefs.UserPreferencesRepository
 import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.domain.model.ApiKeysConfig
-import com.bookledger.domain.model.CoverRecognitionEngine
 import com.bookledger.domain.model.HomeServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -176,11 +175,6 @@ class HomeServerBackupSyncManager(
         return BackupSettingsSnapshot(
             dayCutoffHour = prefs.getDayCutoffHour(),
             nlApiKey = apiKeys.nlApiKey,
-            geminiApiKey = apiKeys.geminiApiKey,
-            openRouterApiKey = apiKeys.openRouterApiKey,
-            engineOrder = prefs.getRecognitionEngineOrder().map { it.name },
-            geminiModels = prefs.getGeminiModels(),
-            openRouterModels = prefs.getOpenRouterModels(),
             homeServerEnabled = hs.enabled,
             homeServerBaseUrl = hs.baseUrl,
             homeServerApiToken = hs.apiToken,
@@ -194,23 +188,9 @@ class HomeServerBackupSyncManager(
         prefs.setDayCutoffHour(snapshot.dayCutoffHour.coerceIn(0, 4))
         prefs.saveApiKeys(
             ApiKeysConfig(
-                nlApiKey = snapshot.nlApiKey,
-                geminiApiKey = snapshot.geminiApiKey,
-                openRouterApiKey = snapshot.openRouterApiKey
+                nlApiKey = snapshot.nlApiKey
             )
         )
-        val parsedEngines = snapshot.engineOrder.mapNotNull { name ->
-            CoverRecognitionEngine.entries.firstOrNull { it.name == name }
-        }
-        if (parsedEngines.isNotEmpty()) {
-            prefs.setRecognitionEngineOrder(parsedEngines)
-        }
-        if (snapshot.geminiModels.isNotEmpty()) {
-            prefs.setGeminiModels(snapshot.geminiModels)
-        }
-        if (snapshot.openRouterModels.isNotEmpty()) {
-            prefs.setOpenRouterModels(snapshot.openRouterModels)
-        }
         prefs.saveHomeServerConfig(
             HomeServerConfig(
                 enabled = snapshot.homeServerEnabled,

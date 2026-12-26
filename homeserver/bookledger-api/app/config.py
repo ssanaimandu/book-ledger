@@ -30,6 +30,7 @@ def parse_user_tokens(default_token: str, raw_user_tokens: str) -> dict[str, str
 class Settings:
     api_token: str
     admin_password: str = ""
+    reset_admin_password: bool = False
     user_tokens: dict[str, str] = field(default_factory=dict)
     litellm_base_url: str = "http://127.0.0.1:4000/v1"
     litellm_master_key: str = ""
@@ -67,9 +68,16 @@ class Settings:
     def from_env(cls) -> "Settings":
         api_token = os.getenv("BOOKLEDGER_API_TOKEN", "").strip()
         raw_user_tokens = os.getenv("BOOKLEDGER_USER_TOKENS", "").strip()
+        reset_admin_password = os.getenv("BOOKLEDGER_RESET_ADMIN_PASSWORD", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
         return cls(
             api_token=api_token,
             admin_password=os.getenv("BOOKLEDGER_ADMIN_PASSWORD", "").strip(),
+            reset_admin_password=reset_admin_password,
             user_tokens=parse_user_tokens(api_token, raw_user_tokens),
             litellm_base_url=os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1").rstrip("/"),
             litellm_master_key=os.getenv("LITELLM_MASTER_KEY", "").strip(),

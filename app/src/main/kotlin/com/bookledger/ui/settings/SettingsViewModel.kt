@@ -16,9 +16,7 @@ import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.model.ApiKeysConfig
-import com.bookledger.domain.model.CoverRecognitionEngine
 import com.bookledger.domain.model.HomeServerConfig
-import com.bookledger.domain.model.RecognitionSettingsHelper
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,9 +37,6 @@ data class SettingsUiState(
     val isLoadingSnapshots: Boolean = false,
     val serverSnapshots: List<HomeServerBackupSnapshotDto> = emptyList(),
     val selectedSnapshotFilename: String? = null,
-    val engineOrder: List<CoverRecognitionEngine> = RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER,
-    val geminiModels: List<String> = RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS,
-    val openRouterModels: List<String> = RecognitionSettingsHelper.DEFAULT_OPENROUTER_MODELS,
     val isBackupRunning: Boolean = false,
     val isTestingApi: Boolean = false,
     val apiTestMessage: String? = null,
@@ -81,21 +76,6 @@ class SettingsViewModel(
             }
         }
         viewModelScope.launch {
-            userPreferences.recognitionEngineOrder.collect { order ->
-                _uiState.update { it.copy(engineOrder = order) }
-            }
-        }
-        viewModelScope.launch {
-            userPreferences.geminiModels.collect { models ->
-                _uiState.update { it.copy(geminiModels = models) }
-            }
-        }
-        viewModelScope.launch {
-            userPreferences.openRouterModels.collect { models ->
-                _uiState.update { it.copy(openRouterModels = models) }
-            }
-        }
-        viewModelScope.launch {
             userPreferences.homeServerConfig.collect { cfg ->
                 _uiState.update { it.copy(homeServerConfig = cfg) }
             }
@@ -106,7 +86,17 @@ class SettingsViewModel(
         viewModelScope.launch {
             userPreferences.saveHomeServerConfig(config)
             homeServerCircuitBreaker?.reset()
-            _effects.send(SettingsUiEffect.ShowSnackbar("홈서버 설정을 저장했습니다."))
+            val syncedNlKey = if (config.isConfigured && homeServerClient != null) {
+                homeServerClient.fetchClientConfig(config).getOrNull()?.nlApiKey?.trim().orEmpty()
+            } else {
+                ""
+            }
+            if (syncedNlKey.isNotEmpty()) {
+                userPreferences.saveNlApiKey(syncedNlKey)
+                _effects.send(SettingsUiEffect.ShowSnackbar("홈서버 설정 저장 및 국립중앙도서관 API 키 동기화 완료"))
+            } else {
+                _effects.send(SettingsUiEffect.ShowSnackbar("홈서버 설정을 저장했습니다."))
+            }
         }
     }
 
@@ -127,13 +117,24 @@ class SettingsViewModel(
                         return@fold
                     }
                     userPreferences.saveHomeServerConfig(draftConfig)
+                    val syncedNlKey = if (draftConfig.isConfigured) {
+                        client.fetchClientConfig(draftConfig).getOrNull()?.nlApiKey?.trim().orEmpty()
+                    } else {
+                        ""
+                    }
+                    val syncText = if (syncedNlKey.isNotEmpty()) {
+                        userPreferences.saveNlApiKey(syncedNlKey)
+                        " · NL API 키 동기화됨"
+                    } else {
+                        ""
+                    }
                     val llmText = if (health.litellm == "reachable") "LiteLLM 정상" else "LiteLLM ${health.litellm}"
                     val nlText = if (health.nlApiConfigured) "NL API 설정됨" else "NL API 미설정"
                     val userText = health.userId ?: "미인증"
                     _uiState.update {
                         it.copy(
                             isTestingHomeServer = false,
-                            homeServerTestMessage = "연결 및 저장됨 (사용자: $userText, v${health.version}) · $llmText · $nlText"
+                            homeServerTestMessage = "연결 및 저장됨 (사용자: $userText, v${health.version}) · $llmText · $nlText$syncText"
                         )
                     }
                 },
@@ -262,81 +263,7 @@ class SettingsViewModel(
     fun saveApiKeys(config: ApiKeysConfig) {
         viewModelScope.launch {
             userPreferences.saveApiKeys(config)
-            _effects.send(SettingsUiEffect.ShowSnackbar("API 키를 저장했습니다."))
-        }
-    }
-
-    fun moveEngine(index: Int, delta: Int) {
-        val updated = RecognitionSettingsHelper.moveItem(_uiState.value.engineOrder, index, delta)
-        if (updated == _uiState.value.engineOrder) return
-        viewModelScope.launch {
-            userPreferences.setRecognitionEngineOrder(updated)
-        }
-    }
-
-    fun moveGeminiModel(index: Int, delta: Int) {
-        val updated = RecognitionSettingsHelper.moveItem(_uiState.value.geminiModels, index, delta)
-        if (updated == _uiState.value.geminiModels) return
-        viewModelScope.launch {
-            userPreferences.setGeminiModels(updated)
-        }
-    }
-
-    fun addGeminiModel(modelId: String) {
-        val trimmed = modelId.trim()
-        if (trimmed.isEmpty()) return
-        val updated = (_uiState.value.geminiModels + trimmed).distinct()
-        viewModelScope.launch {
-            userPreferences.setGeminiModels(updated)
-            _effects.send(SettingsUiEffect.ShowSnackbar("Gemini 모델을 추가했습니다."))
-        }
-    }
-
-    fun removeGeminiModel(index: Int) {
-        val current = _uiState.value.geminiModels
-        if (current.size <= 1 || index !in current.indices) return
-        viewModelScope.launch {
-            userPreferences.setGeminiModels(current.filterIndexed { i, _ -> i != index })
-        }
-    }
-
-    fun resetGeminiModels() {
-        viewModelScope.launch {
-            userPreferences.setGeminiModels(RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS)
-            _effects.send(SettingsUiEffect.ShowSnackbar("Gemini 모델 목록을 기본값으로 복원했습니다."))
-        }
-    }
-
-    fun moveOpenRouterModel(index: Int, delta: Int) {
-        val updated = RecognitionSettingsHelper.moveItem(_uiState.value.openRouterModels, index, delta)
-        if (updated == _uiState.value.openRouterModels) return
-        viewModelScope.launch {
-            userPreferences.setOpenRouterModels(updated)
-        }
-    }
-
-    fun addOpenRouterModel(modelId: String) {
-        val trimmed = modelId.trim()
-        if (trimmed.isEmpty()) return
-        val updated = (_uiState.value.openRouterModels + trimmed).distinct()
-        viewModelScope.launch {
-            userPreferences.setOpenRouterModels(updated)
-            _effects.send(SettingsUiEffect.ShowSnackbar("OpenRouter 모델을 추가했습니다."))
-        }
-    }
-
-    fun removeOpenRouterModel(index: Int) {
-        val current = _uiState.value.openRouterModels
-        if (current.size <= 1 || index !in current.indices) return
-        viewModelScope.launch {
-            userPreferences.setOpenRouterModels(current.filterIndexed { i, _ -> i != index })
-        }
-    }
-
-    fun resetOpenRouterModels() {
-        viewModelScope.launch {
-            userPreferences.setOpenRouterModels(RecognitionSettingsHelper.DEFAULT_OPENROUTER_MODELS)
-            _effects.send(SettingsUiEffect.ShowSnackbar("OpenRouter 모델 목록을 기본값으로 복원했습니다."))
+            _effects.send(SettingsUiEffect.ShowSnackbar("국립중앙도서관 API 키를 저장했습니다."))
         }
     }
 

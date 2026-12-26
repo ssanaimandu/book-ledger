@@ -7,6 +7,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class HomeServerClientConfigDto(
+    val userId: String? = null,
+    val nlApiKey: String = ""
+)
+
+@Serializable
 data class HomeServerHealthDto(
     val status: String = "",
     val version: String = "",

@@ -11,16 +11,13 @@ import com.bookledger.data.remote.CoverEnrichingBookLookupDataSource
 import com.bookledger.data.remote.HttpClientFactory
 import com.bookledger.data.remote.cover.CoverResolver
 import com.bookledger.data.remote.cover.IsbnCoverResolver
-import com.bookledger.data.remote.gemini.GeminiCoverRecognizer
 import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.data.remote.homeserver.HomeServerFirstBookLookupDataSource
 import com.bookledger.data.remote.nl.NationalLibraryBookLookupDataSource
-import com.bookledger.data.remote.openrouter.OpenRouterCoverRecognizer
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.StatsRepository
 import com.bookledger.domain.logic.LogicalDateProvider
-import com.bookledger.domain.lookup.BookCoverRecognizer
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.lookup.OnDeviceCoverOcr
 import com.bookledger.domain.model.BookMetadata
@@ -36,8 +33,6 @@ interface AppContainer {
     val homeServerCircuitBreaker: HomeServerCircuitBreaker
     val homeServerClient: HomeServerClient
     val bookLookupDataSource: BookLookupDataSource
-    val geminiCoverRecognizer: BookCoverRecognizer
-    val openRouterCoverRecognizer: BookCoverRecognizer
     val onDeviceCoverOcr: OnDeviceCoverOcr
     val pendingBookPrefill: MutableStateFlow<BookMetadata?>
     val bookRepository: BookRepository
@@ -67,10 +62,6 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     private val httpClient by lazy {
         HttpClientFactory.create()
-    }
-
-    private val visionHttpClient by lazy {
-        HttpClientFactory.createVisionClient()
     }
 
     private val homeServerHttpClient by lazy {
@@ -111,22 +102,6 @@ class DefaultAppContainer(context: Context) : AppContainer {
             fallback = directLookup,
             circuitBreaker = homeServerCircuitBreaker,
             configProvider = { userPreferences.getHomeServerConfig() }
-        )
-    }
-
-    override val geminiCoverRecognizer: BookCoverRecognizer by lazy {
-        GeminiCoverRecognizer(
-            httpClient = visionHttpClient,
-            apiKeyProvider = { userPreferences.getApiKeys().geminiApiKey },
-            modelsProvider = { userPreferences.getGeminiModels() }
-        )
-    }
-
-    override val openRouterCoverRecognizer: BookCoverRecognizer by lazy {
-        OpenRouterCoverRecognizer(
-            httpClient = visionHttpClient,
-            apiKeyProvider = { userPreferences.getApiKeys().openRouterApiKey },
-            modelsProvider = { userPreferences.getOpenRouterModels() }
         )
     }
 

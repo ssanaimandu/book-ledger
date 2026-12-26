@@ -210,6 +210,42 @@
       <!-- Tab 5: Settings, Admin Password & Webhook (S8) -->
       <div class="tab-panel hidden" id="panel-settings">
         <section class="card">
+          <h2>AI 모델 우선순위 (서버 관리)</h2>
+          <p class="sub" style="margin-bottom:12px;">앱에서는 사진을 서버로만 전송하며, 서버가 아래 순서대로 모델을 호출·폴백합니다. 저장 즉시 적용됩니다.</p>
+          <datalist id="availableModelsList"></datalist>
+          <div class="settings-grid">
+            <div style="border:1px solid var(--border); border-radius:10px; padding:12px;">
+              <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">표지 인식 모델 우선순위</strong>
+                <div class="actions">
+                  <button type="button" class="ghost sm" id="resetVisionPriorityBtn">기본값 복원</button>
+                  <button type="button" class="sm" id="saveVisionPriorityBtn">우선순위 저장</button>
+                </div>
+              </div>
+              <div id="visionPriorityList" style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;"></div>
+              <div class="row">
+                <input id="visionPriorityInput" type="text" list="availableModelsList" placeholder="모델 별칭 추가 (예: gemini-flash)" style="flex:1;" />
+                <button type="button" class="ghost sm" id="addVisionPriorityBtn">추가</button>
+              </div>
+            </div>
+            <div style="border:1px solid var(--border); border-radius:10px; padding:12px;">
+              <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">월간 리포트 모델 우선순위</strong>
+                <div class="actions">
+                  <button type="button" class="ghost sm" id="resetReportPriorityBtn">기본값 복원</button>
+                  <button type="button" class="sm" id="saveReportPriorityBtn">우선순위 저장</button>
+                </div>
+              </div>
+              <div id="reportPriorityList" style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;"></div>
+              <div class="row">
+                <input id="reportPriorityInput" type="text" list="availableModelsList" placeholder="모델 별칭 추가 (예: gemini-flash-lite)" style="flex:1;" />
+                <button type="button" class="ghost sm" id="addReportPriorityBtn">추가</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
           <h2>런타임 환경 설정 &amp; 알림 웹훅</h2>
           <p class="sub" style="margin-bottom:12px;">저장 즉시 적용됩니다 (재시작 불필요). 비밀키는 빈칸으로 두면 기존 값을 유지합니다.</p>
           <form id="settingsForm">
@@ -281,6 +317,69 @@
 
     let currentLogFilter = "all";
     let currentTab = "overview";
+    let priorityState = {
+      vision_model_priority: [],
+      report_model_priority: [],
+    };
+
+    function renderPriorityList(key, containerId) {
+      const box = el(containerId);
+      box.replaceChildren();
+      const list = priorityState[key] || [];
+      list.forEach((model, idx) => {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex; align-items:center; gap:6px; background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:6px 8px;";
+        const label = document.createElement("span");
+        label.style.cssText = "flex:1; font-size:13px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all;";
+        label.textContent = (idx + 1) + ". " + model;
+        const up = document.createElement("button"); up.type = "button"; up.className = "ghost sm"; up.textContent = "↑"; up.disabled = idx === 0;
+        up.onclick = () => {
+          const arr = priorityState[key];
+          [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+          renderPriorityList(key, containerId);
+        };
+        const dn = document.createElement("button"); dn.type = "button"; dn.className = "ghost sm"; dn.textContent = "↓"; dn.disabled = idx === list.length - 1;
+        dn.onclick = () => {
+          const arr = priorityState[key];
+          [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+          renderPriorityList(key, containerId);
+        };
+        const rm = document.createElement("button"); rm.type = "button"; rm.className = "danger sm"; rm.textContent = "×"; rm.disabled = list.length <= 1;
+        rm.onclick = () => {
+          priorityState[key] = list.filter((_, i) => i !== idx);
+          renderPriorityList(key, containerId);
+        };
+        row.append(label, up, dn, rm);
+        box.append(row);
+      });
+    }
+
+    function addPriorityModel(key, inputId, containerId) {
+      const inp = el(inputId);
+      const val = inp.value.trim();
+      if (!val) return;
+      if (!priorityState[key].includes(val)) {
+        priorityState[key].push(val);
+        renderPriorityList(key, containerId);
+      }
+      inp.value = "";
+    }
+
+    async function savePriorityModel(key) {
+      try {
+        await api("/admin/api/settings", { method: "PUT", body: JSON.stringify({ [key]: priorityState[key] }) });
+        toast("모델 우선순위를 저장했습니다.");
+        loadAll();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function resetPriorityModel(key) {
+      try {
+        await api("/admin/api/settings/" + encodeURIComponent(key), { method: "DELETE" });
+        toast("기본 우선순위로 복원했습니다.");
+        loadAll();
+      } catch (err) { toast(err.message); }
+    }
 
     async function api(path, opts = {}) {
       const res = await fetch(path, {
@@ -440,12 +539,22 @@
     }
 
     function renderSettings(cfg) {
+      const dl = el("availableModelsList");
+      dl.replaceChildren();
+      (cfg.availableModels || []).forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        dl.append(opt);
+      });
+      priorityState.vision_model_priority = [...(cfg.settings.vision_model_priority?.value || [])];
+      priorityState.report_model_priority = [...(cfg.settings.report_model_priority?.value || [])];
+      renderPriorityList("vision_model_priority", "visionPriorityList");
+      renderPriorityList("report_model_priority", "reportPriorityList");
+
       const sGrid = el("settingsGrid"); sGrid.replaceChildren();
       const labels = {
         nl_api_key: ["국립중앙도서관 API 키 (NL_API_KEY)", "password"],
         google_books_api_key: ["Google Books API 키 (선택)", "password"],
-        litellm_vision_model: ["LiteLLM Vision 모델 별칭", "text"],
-        litellm_report_model: ["LiteLLM 리포트 모델 별칭", "text"],
         max_backup_snapshots: ["사용자별 백업 보존 개수", "number"],
         max_backup_bytes: ["백업 업로드 상한 (Bytes)", "number"],
         max_upload_bytes: ["표지 이미지 업로드 상한 (Bytes)", "number"],
@@ -480,9 +589,17 @@
       ["login_fail", "litellm_error", "backup_done"].forEach((ev) => {
         el("ev_" + ev).checked = events.includes(ev);
       });
-      el("pwStatusHint").textContent = cfg.passwordOverridden
+      const basePwHint = cfg.passwordOverridden
         ? "현재 웹에서 변경된 암호가 적용 중입니다. 변경 시 기존 세션은 만료됩니다."
         : "현재 .env의 기본 암호를 사용 중입니다. 변경 시 기존 세션은 만료됩니다.";
+      if (cfg.resetAdminPasswordActive) {
+        el("pwStatusHint").textContent =
+          basePwHint + " ⚠️ 현재 BOOKLEDGER_RESET_ADMIN_PASSWORD=true가 켜져 있습니다. 암호 변경 후 .env에서 false로 변경해야 다음 재시작 시 유지됩니다.";
+        el("pwStatusHint").style.color = "#b45309";
+      } else {
+        el("pwStatusHint").textContent = basePwHint;
+        el("pwStatusHint").style.color = "";
+      }
       el("envOnlyNotice").textContent = cfg.envOnlyNotice || "";
     }
 
@@ -619,6 +736,13 @@
         loadAll();
       } catch (err) { toast(err.message); }
     };
+    el("addVisionPriorityBtn").onclick = () => addPriorityModel("vision_model_priority", "visionPriorityInput", "visionPriorityList");
+    el("saveVisionPriorityBtn").onclick = () => savePriorityModel("vision_model_priority");
+    el("resetVisionPriorityBtn").onclick = () => resetPriorityModel("vision_model_priority");
+    el("addReportPriorityBtn").onclick = () => addPriorityModel("report_model_priority", "reportPriorityInput", "reportPriorityList");
+    el("saveReportPriorityBtn").onclick = () => savePriorityModel("report_model_priority");
+    el("resetReportPriorityBtn").onclick = () => resetPriorityModel("report_model_priority");
+
     el("settingsForm").onsubmit = async (e) => {
       e.preventDefault();
       const body = {};

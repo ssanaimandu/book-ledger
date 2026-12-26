@@ -25,10 +25,7 @@ class BookLedgerViewModelFactory(
         modelClass.isAssignableFrom(ScannerViewModel::class.java) -> ScannerViewModel(
             bookRepository = container.bookRepository,
             bookLookupDataSource = container.bookLookupDataSource,
-            geminiRecognizer = container.geminiCoverRecognizer,
-            openRouterRecognizer = container.openRouterCoverRecognizer,
             onDeviceCoverOcr = container.onDeviceCoverOcr,
-            engineOrderProvider = { container.userPreferences.getRecognitionEngineOrder() },
             pendingBookPrefill = container.pendingBookPrefill,
             homeServerCoverPipeline = { jpegBytes ->
                 val cfg = container.userPreferences.getHomeServerConfig()

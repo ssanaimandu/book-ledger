@@ -19,12 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Visibility
@@ -122,79 +118,7 @@ fun SettingsScreen(
         item {
             ApiKeysCard(
                 savedKeys = state.apiKeys,
-                isHomeServerEnabled = state.homeServerConfig.enabled,
                 onSave = viewModel::saveApiKeys
-            )
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("표지 인식 엔진 우선순위", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "ISBN 바코드가 없을 때 위에서 아래 순서로 시도합니다. 키가 없는 API는 자동으로 건너뜁니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    state.engineOrder.forEachIndexed { index, engine ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${index + 1}. ${engine.displayName}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row {
-                                IconButton(
-                                    onClick = { viewModel.moveEngine(index, -1) },
-                                    enabled = index > 0
-                                ) {
-                                    Icon(Icons.Outlined.ArrowUpward, contentDescription = "위로 이동")
-                                }
-                                IconButton(
-                                    onClick = { viewModel.moveEngine(index, 1) },
-                                    enabled = index < state.engineOrder.lastIndex
-                                ) {
-                                    Icon(Icons.Outlined.ArrowDownward, contentDescription = "아래로 이동")
-                                }
-                            }
-                        }
-                        if (index < state.engineOrder.lastIndex) {
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            ModelPriorityCard(
-                title = "Gemini 모델 우선순위",
-                subtitle = "최신 Flash 계열 우선 → Gemma 오픈 모델 후순위 구성을 권장합니다.",
-                models = state.geminiModels,
-                onMove = viewModel::moveGeminiModel,
-                onAdd = viewModel::addGeminiModel,
-                onRemove = viewModel::removeGeminiModel,
-                onReset = viewModel::resetGeminiModels
-            )
-        }
-
-        item {
-            ModelPriorityCard(
-                title = "OpenRouter 모델 우선순위",
-                subtitle = "앞 순위 모델 실패(429 등) 시 OpenRouter가 다음 모델로 자동 폴백합니다.",
-                models = state.openRouterModels,
-                onMove = viewModel::moveOpenRouterModel,
-                onAdd = viewModel::addOpenRouterModel,
-                onRemove = viewModel::removeOpenRouterModel,
-                onReset = viewModel::resetOpenRouterModels
             )
         }
 
@@ -534,9 +458,6 @@ private fun HomeServerCard(
     var enabled by remember(savedConfig.enabled) { mutableStateOf(savedConfig.enabled) }
     var baseUrl by remember(savedConfig.baseUrl) { mutableStateOf(savedConfig.baseUrl) }
     var apiToken by remember(savedConfig.apiToken) { mutableStateOf(savedConfig.apiToken) }
-    var fallbackDirect by remember(savedConfig.fallbackToDirectKeys) {
-        mutableStateOf(savedConfig.fallbackToDirectKeys)
-    }
     var showToken by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -549,8 +470,7 @@ private fun HomeServerCard(
     val draftConfig = HomeServerConfig(
         enabled = enabled,
         baseUrl = baseUrl,
-        apiToken = apiToken,
-        fallbackToDirectKeys = fallbackDirect
+        apiToken = apiToken
     )
 
     if (showQrScanner) {
@@ -564,8 +484,7 @@ private fun HomeServerCard(
                 val scannedConfig = HomeServerConfig(
                     enabled = true,
                     baseUrl = payload.baseUrl,
-                    apiToken = payload.apiToken,
-                    fallbackToDirectKeys = fallbackDirect
+                    apiToken = payload.apiToken
                 )
                 onTestConnection(scannedConfig)
             }
@@ -586,7 +505,7 @@ private fun HomeServerCard(
                 Switch(checked = enabled, onCheckedChange = { enabled = it })
             }
             Text(
-                "도서 조회·표지 AI 인식·백업을 홈서버로 처리합니다. 서버 연결 실패 시 즉시 기존 경로 또는 기기 내 OCR로 자동 전환됩니다.",
+                "도서 조회·표지 AI 인식·백업을 홈서버로 처리합니다. 미연동 또는 연결 실패 시 표지 인식은 온디바이스 ML(OCR)만 동작하며, 도서 조회는 동기화된 국립중앙도서관 API 키를 사용합니다.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -631,19 +550,6 @@ private fun HomeServerCard(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "장애 시 앱 직접 API 키로 전환",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(checked = fallbackDirect, onCheckedChange = { fallbackDirect = it })
-            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
@@ -702,12 +608,9 @@ private fun HomeServerCard(
 @Composable
 private fun ApiKeysCard(
     savedKeys: ApiKeysConfig,
-    isHomeServerEnabled: Boolean,
     onSave: (ApiKeysConfig) -> Unit
 ) {
     var nlKey by remember(savedKeys.nlApiKey) { mutableStateOf(savedKeys.nlApiKey) }
-    var geminiKey by remember(savedKeys.geminiApiKey) { mutableStateOf(savedKeys.geminiApiKey) }
-    var openRouterKey by remember(savedKeys.openRouterApiKey) { mutableStateOf(savedKeys.openRouterApiKey) }
     var showKeys by remember { mutableStateOf(false) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -720,7 +623,7 @@ private fun ApiKeysCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("API 키 설정", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("국립중앙도서관 API 키", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 IconButton(onClick = { showKeys = !showKeys }) {
                     Icon(
                         imageVector = if (showKeys) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -729,11 +632,7 @@ private fun ApiKeysCard(
                 }
             }
             Text(
-                if (isHomeServerEnabled) {
-                    "홈서버 장애 시 Fallback용 (선택). 기기 내부에만 저장됩니다."
-                } else {
-                    "여기서 입력한 키는 기기 내부에만 저장되며 재빌드 없이 즉시 적용됩니다."
-                },
+                "홈서버 연동 시 서버에서 자동 전달됩니다. 오프라인/장애 시 도서 조회용이며, 홈서버 미사용 시 직접 입력할 수 있습니다.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -744,28 +643,10 @@ private fun ApiKeysCard(
                 label = "국립중앙도서관 API 키",
                 showKeys = showKeys
             )
-            SecretKeyField(
-                value = geminiKey,
-                onValueChange = { geminiKey = it },
-                label = "Google AI Studio (Gemini) API 키",
-                showKeys = showKeys
-            )
-            SecretKeyField(
-                value = openRouterKey,
-                onValueChange = { openRouterKey = it },
-                label = "OpenRouter API 키",
-                showKeys = showKeys
-            )
 
             Button(
                 onClick = {
-                    onSave(
-                        ApiKeysConfig(
-                            nlApiKey = nlKey,
-                            geminiApiKey = geminiKey,
-                            openRouterApiKey = openRouterKey
-                        )
-                    )
+                    onSave(ApiKeysConfig(nlApiKey = nlKey))
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -791,99 +672,4 @@ private fun SecretKeyField(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
-}
-
-@Composable
-private fun ModelPriorityCard(
-    title: String,
-    subtitle: String,
-    models: List<String>,
-    onMove: (Int, Int) -> Unit,
-    onAdd: (String) -> Unit,
-    onRemove: (Int) -> Unit,
-    onReset: () -> Unit
-) {
-    var newModel by remember { mutableStateOf("") }
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = onReset) {
-                    Text("기본값")
-                }
-            }
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            models.forEachIndexed { index, model ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${index + 1}. $model",
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { onMove(index, -1) },
-                        enabled = index > 0
-                    ) {
-                        Icon(Icons.Outlined.ArrowUpward, contentDescription = "위로 이동", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = { onMove(index, 1) },
-                        enabled = index < models.lastIndex
-                    ) {
-                        Icon(Icons.Outlined.ArrowDownward, contentDescription = "아래로 이동", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = { onRemove(index) },
-                        enabled = models.size > 1
-                    ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "모델 삭제", modifier = Modifier.size(18.dp))
-                    }
-                }
-                if (index < models.lastIndex) {
-                    HorizontalDivider()
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = newModel,
-                    onValueChange = { newModel = it },
-                    label = { Text("모델 ID 추가") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        onAdd(newModel)
-                        newModel = ""
-                    },
-                    enabled = newModel.isNotBlank()
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "추가")
-                }
-            }
-        }
-    }
 }

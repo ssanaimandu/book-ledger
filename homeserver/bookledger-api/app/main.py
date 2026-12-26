@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import re
 import time
 from contextlib import asynccontextmanager
@@ -31,6 +32,7 @@ from app.services.litellm_client import LiteLLMClient
 from app.services.runtime_config import RuntimeConfigProvider
 from app.services.webhook import send_webhook
 
+logger = logging.getLogger("bookledger.api")
 KST = timezone(timedelta(hours=9))
 BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.(json|blbak)$")
 COVER_KEY_RE = re.compile(r"^[a-zA-Z0-9_-]{4,80}$")
@@ -115,6 +117,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await db.connect()
+        if cfg.reset_admin_password:
+            await db.delete_runtime_setting("admin_password_hash")
+            logger.warning("Admin password override cleared via BOOKLEDGER_RESET_ADMIN_PASSWORD=true.")
         await runtime_cfg.reload()
         http_client = httpx.AsyncClient(follow_redirects=True)
         state["http"] = http_client
@@ -136,6 +141,8 @@ def create_app(
                 report_model=cfg.litellm_report_model,
                 vision_model_provider=lambda: runtime_cfg.effective.litellm_vision_model,
                 report_model_provider=lambda: runtime_cfg.effective.litellm_report_model,
+                vision_priority_provider=lambda: runtime_cfg.effective.vision_model_priority,
+                report_priority_provider=lambda: runtime_cfg.effective.report_model_priority,
             )
         try:
             yield
@@ -246,6 +253,14 @@ def create_app(
             "timestamp": datetime.now(KST).isoformat(timespec="seconds"),
         }
 
+    @app.get("/api/client-config")
+    async def get_client_config(user_id: str = Depends(require_auth)) -> dict[str, Any]:
+        eff = runtime_cfg.effective
+        return {
+            "userId": user_id,
+            "nlApiKey": eff.nl_api_key,
+        }
+
     @app.get("/api/books/isbn/{isbn}", dependencies=[Depends(require_auth)])
     async def get_book_by_isbn(request: Request, isbn: str) -> dict[str, Any]:
         isbn13 = normalize_isbn13(isbn)
@@ -282,13 +297,16 @@ def create_app(
         raw = await image.read(eff.max_upload_bytes + 1)
         mime_type, _ = _validate_image_bytes(raw, eff.max_upload_bytes)
         t0 = time.monotonic()
+        requested_vision_model = (
+            eff.vision_model_priority[0] if eff.vision_model_priority else eff.litellm_vision_model
+        )
         try:
             extracted, model_used = await state["litellm"].extract_book_query(raw, mime_type=mime_type)
             duration_ms = int((time.monotonic() - t0) * 1000)
             await db.insert_llm_usage(
                 user_id=user_id,
                 task_type="cover_vision",
-                requested_model=eff.litellm_vision_model,
+                requested_model=requested_vision_model,
                 actual_model=model_used,
                 success=True,
                 status_code=200,
@@ -301,7 +319,7 @@ def create_app(
             await db.insert_llm_usage(
                 user_id=user_id,
                 task_type="cover_vision",
-                requested_model=eff.litellm_vision_model,
+                requested_model=requested_vision_model,
                 actual_model=None,
                 success=False,
                 status_code=code,
@@ -363,6 +381,9 @@ def create_app(
         # Limit uncached LLM report calls to 5 per hour per user
         rate_limiter.check(f"report:{user_id}", limit=5, window_seconds=3600.0)
         eff = runtime_cfg.effective
+        requested_report_model = (
+            eff.report_model_priority[0] if eff.report_model_priority else eff.litellm_report_model
+        )
         t0 = time.monotonic()
         try:
             report, model_used = await state["litellm"].generate_monthly_report(compact_json)
@@ -370,7 +391,7 @@ def create_app(
             await db.insert_llm_usage(
                 user_id=user_id,
                 task_type="monthly_report",
-                requested_model=eff.litellm_report_model,
+                requested_model=requested_report_model,
                 actual_model=model_used,
                 success=True,
                 status_code=200,
@@ -383,7 +404,7 @@ def create_app(
             await db.insert_llm_usage(
                 user_id=user_id,
                 task_type="monthly_report",
-                requested_model=eff.litellm_report_model,
+                requested_model=requested_report_model,
                 actual_model=None,
                 success=False,
                 status_code=code,

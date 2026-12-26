@@ -5,13 +5,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.repository.BookRepository
-import com.bookledger.domain.lookup.BookCoverRecognizer
 import com.bookledger.domain.lookup.BookLookupDataSource
-import com.bookledger.domain.lookup.ExtractedBookQuery
 import com.bookledger.domain.lookup.OnDeviceCoverOcr
 import com.bookledger.domain.model.BookMetadata
 import com.bookledger.domain.model.BookSource
-import com.bookledger.domain.model.CoverRecognitionEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,17 +53,10 @@ class ScannerViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun stubRecognizer(
-        configured: Boolean = true,
-        onCall: () -> Result<ExtractedBookQuery>
-    ) = object : BookCoverRecognizer {
-        override suspend fun isConfigured(): Boolean = configured
-        override suspend fun extractBookQuery(jpegBytes: ByteArray): Result<ExtractedBookQuery> = onCall()
-    }
-
     @Test
-    fun photoWithDetectedIsbnSkipsAllEnginesAndUsesIsbnLookup() = runTest {
-        var llmCalled = false
+    fun photoWithDetectedIsbnSkipsHomeServerAndOcr() = runTest {
+        var homeServerCalled = false
+        var ocrCalled = false
         var lookedUpIsbn: String? = null
         val vm = ScannerViewModel(
             bookRepository = repository,
@@ -83,18 +73,24 @@ class ScannerViewModelTest {
                     )
                 }
             },
-            geminiRecognizer = stubRecognizer { llmCalled = true; Result.success(ExtractedBookQuery("토지")) },
-            openRouterRecognizer = stubRecognizer { llmCalled = true; Result.success(ExtractedBookQuery("토지")) },
             onDeviceCoverOcr = object : OnDeviceCoverOcr {
-                override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> = emptyList()
+                override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> {
+                    ocrCalled = true
+                    return listOf("토지")
+                }
             },
-            pendingBookPrefill = MutableStateFlow(null)
+            pendingBookPrefill = MutableStateFlow(null),
+            homeServerCoverPipeline = {
+                homeServerCalled = true
+                null
+            }
         )
 
         vm.onCoverImageCaptured(isbnFromPhoto = "9788960532403", jpegBytes = byteArrayOf(1, 2, 3))
         val effects = listOf(vm.effects.first(), vm.effects.first())
 
-        assertFalse(llmCalled)
+        assertFalse(homeServerCalled)
+        assertFalse(ocrCalled)
         assertEquals("9788960532403", lookedUpIsbn)
         assertTrue(effects.contains(ScannerUiEffect.TriggerHaptic))
         val navEffect = effects.filterIsInstance<ScannerUiEffect.NavigateToEditor>().first()
@@ -102,122 +98,44 @@ class ScannerViewModelTest {
     }
 
     @Test
-    fun defaultOrderTriesGeminiFirstAndSkipsOpenRouterWhenGeminiSucceeds() = runTest {
-        var geminiCalled = false
-        var openRouterCalled = false
-        val candidate = BookMetadata(
-            isbn13 = "9788960532403",
-            title = "토지 1",
-            author = "박경리",
-            source = BookSource.NATIONAL_LIBRARY
-        )
-        val vm = ScannerViewModel(
-            bookRepository = repository,
-            bookLookupDataSource = object : BookLookupDataSource {
-                override suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = Result.success(null)
-                override suspend fun searchByQuery(title: String, author: String?, limit: Int) =
-                    Result.success(listOf(candidate))
-            },
-            geminiRecognizer = stubRecognizer {
-                geminiCalled = true
-                Result.success(ExtractedBookQuery("토지", "박경리"))
-            },
-            openRouterRecognizer = stubRecognizer {
-                openRouterCalled = true
-                Result.success(ExtractedBookQuery("다른책"))
-            },
-            onDeviceCoverOcr = object : OnDeviceCoverOcr {
-                override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> = emptyList()
-            },
-            pendingBookPrefill = MutableStateFlow(null)
-        )
-
-        vm.onCoverImageCaptured(isbnFromPhoto = null, jpegBytes = byteArrayOf(1, 2, 3))
-        advanceUntilIdle()
-
-        assertTrue(geminiCalled)
-        assertFalse(openRouterCalled)
-        assertTrue(vm.uiState.value.scanState is ScanState.Candidates)
-    }
-
-    @Test
-    fun fallsBackFromGeminiToOpenRouterWhenGeminiFails() = runTest {
-        var openRouterCalled = false
-        val candidate = BookMetadata(
-            isbn13 = "9788966260959",
-            title = "클린 코드",
-            author = "로버트 C. 마틴",
-            source = BookSource.NATIONAL_LIBRARY
-        )
-        val vm = ScannerViewModel(
-            bookRepository = repository,
-            bookLookupDataSource = object : BookLookupDataSource {
-                override suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = Result.success(null)
-                override suspend fun searchByQuery(title: String, author: String?, limit: Int) =
-                    Result.success(listOf(candidate))
-            },
-            geminiRecognizer = stubRecognizer { Result.failure(IllegalStateException("Gemini 429")) },
-            openRouterRecognizer = stubRecognizer {
-                openRouterCalled = true
-                Result.success(ExtractedBookQuery("클린 코드", "로버트 C. 마틴"))
-            },
-            onDeviceCoverOcr = object : OnDeviceCoverOcr {
-                override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> = emptyList()
-            },
-            pendingBookPrefill = MutableStateFlow(null)
-        )
-
-        vm.onCoverImageCaptured(isbnFromPhoto = null, jpegBytes = byteArrayOf(1, 2, 3))
-        advanceUntilIdle()
-
-        assertTrue(openRouterCalled)
-        assertEquals(listOf(candidate), (vm.uiState.value.scanState as ScanState.Candidates).items)
-    }
-
-    @Test
-    fun respectsCustomEngineOrderWithOnDeviceOcrFirst() = runTest {
-        var llmCalled = false
+    fun unconfiguredHomeServerUsesOnDeviceOcrOnly() = runTest {
+        var ocrCalled = false
         val vm = ScannerViewModel(
             bookRepository = repository,
             bookLookupDataSource = object : BookLookupDataSource {
                 override suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = Result.success(null)
             },
-            geminiRecognizer = stubRecognizer { llmCalled = true; Result.success(ExtractedBookQuery("토지")) },
-            openRouterRecognizer = stubRecognizer { llmCalled = true; Result.success(ExtractedBookQuery("토지")) },
             onDeviceCoverOcr = object : OnDeviceCoverOcr {
-                override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> = listOf("토지", "박경리")
+                override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> {
+                    ocrCalled = true
+                    return listOf("토지", "박경리")
+                }
             },
-            engineOrderProvider = {
-                listOf(
-                    CoverRecognitionEngine.ON_DEVICE_OCR,
-                    CoverRecognitionEngine.GEMINI,
-                    CoverRecognitionEngine.OPENROUTER
-                )
-            },
-            pendingBookPrefill = MutableStateFlow(null)
+            pendingBookPrefill = MutableStateFlow(null),
+            homeServerCoverPipeline = null
         )
 
         vm.onCoverImageCaptured(isbnFromPhoto = null, jpegBytes = byteArrayOf(1, 2, 3))
         advanceUntilIdle()
 
-        assertFalse(llmCalled)
+        assertTrue(ocrCalled)
         val state = vm.uiState.value.scanState as ScanState.OcrChipSelection
         assertEquals(listOf("토지", "박경리"), state.blocks)
+        assertTrue(state.fallbackReason.contains("온디바이스"))
     }
 
     @Test
-    fun entersOcrChipSelectionEvenWhenNoKeysConfiguredAndOcrReturnsEmpty() = runTest {
+    fun entersOcrChipSelectionEvenWhenHomeServerUnconfiguredAndOcrReturnsEmpty() = runTest {
         val vm = ScannerViewModel(
             bookRepository = repository,
             bookLookupDataSource = object : BookLookupDataSource {
                 override suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = Result.success(null)
             },
-            geminiRecognizer = stubRecognizer(configured = false) { error("skipped") },
-            openRouterRecognizer = stubRecognizer(configured = false) { error("skipped") },
             onDeviceCoverOcr = object : OnDeviceCoverOcr {
                 override suspend fun extractTextBlocks(jpegBytes: ByteArray): List<String> = emptyList()
             },
-            pendingBookPrefill = MutableStateFlow(null)
+            pendingBookPrefill = MutableStateFlow(null),
+            homeServerCoverPipeline = null
         )
 
         vm.onCoverImageCaptured(isbnFromPhoto = null, jpegBytes = byteArrayOf(1, 2, 3))

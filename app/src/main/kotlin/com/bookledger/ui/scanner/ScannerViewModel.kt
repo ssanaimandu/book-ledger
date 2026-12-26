@@ -5,14 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.bookledger.data.remote.homeserver.HomeServerCoverResult
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.DuplicateBookInfo
-import com.bookledger.domain.lookup.BookCoverRecognizer
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.lookup.DefaultHeuristicQueryRefiner
 import com.bookledger.domain.lookup.OnDeviceCoverOcr
 import com.bookledger.domain.lookup.QueryRefiner
 import com.bookledger.domain.model.BookMetadata
-import com.bookledger.domain.model.CoverRecognitionEngine
-import com.bookledger.domain.model.RecognitionSettingsHelper
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,12 +46,7 @@ sealed interface ScannerUiEffect {
 class ScannerViewModel(
     private val bookRepository: BookRepository,
     private val bookLookupDataSource: BookLookupDataSource,
-    private val geminiRecognizer: BookCoverRecognizer,
-    private val openRouterRecognizer: BookCoverRecognizer,
     private val onDeviceCoverOcr: OnDeviceCoverOcr,
-    private val engineOrderProvider: suspend () -> List<CoverRecognitionEngine> = {
-        RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER
-    },
     private val pendingBookPrefill: MutableStateFlow<BookMetadata?>,
     private val queryRefiner: QueryRefiner = DefaultHeuristicQueryRefiner(),
     private val homeServerCoverPipeline: (suspend (ByteArray) -> Result<HomeServerCoverResult>?)? = null
@@ -150,9 +142,8 @@ class ScannerViewModel(
 
         viewModelScope.launch {
             var lastErrorMessage: String? = null
-            var lastOcrBlocks: List<String>? = null
 
-            // Stage 1 (optional): HomeServer one-stop cover recognition + search
+            // Stage 1: HomeServer one-stop cover recognition + search (server manages model priority)
             if (homeServerCoverPipeline != null) {
                 _uiState.update { it.copy(scanState = ScanState.RecognizingCover("홈서버")) }
                 val hsResult = homeServerCoverPipeline.invoke(jpegBytes)
@@ -178,59 +169,15 @@ class ScannerViewModel(
                 }
             }
 
-            val order = engineOrderProvider().ifEmpty { RecognitionSettingsHelper.DEFAULT_ENGINE_ORDER }
-
-            for ((index, engine) in order.withIndex()) {
-                val isLast = index == order.lastIndex
-                when (engine) {
-                    CoverRecognitionEngine.GEMINI -> {
-                        if (!geminiRecognizer.isConfigured()) continue
-                        _uiState.update { it.copy(scanState = ScanState.RecognizingCover("Gemini")) }
-                        val result = geminiRecognizer.extractBookQuery(jpegBytes)
-                        if (result.isSuccess) {
-                            val query = result.getOrThrow()
-                            searchCandidates(query.title, query.author)
-                            return@launch
-                        }
-                        lastErrorMessage = result.exceptionOrNull()?.message ?: "Gemini 인식 실패"
-                    }
-
-                    CoverRecognitionEngine.OPENROUTER -> {
-                        if (!openRouterRecognizer.isConfigured()) continue
-                        _uiState.update { it.copy(scanState = ScanState.RecognizingCover("OpenRouter")) }
-                        val result = openRouterRecognizer.extractBookQuery(jpegBytes)
-                        if (result.isSuccess) {
-                            val query = result.getOrThrow()
-                            searchCandidates(query.title, query.author)
-                            return@launch
-                        }
-                        lastErrorMessage = result.exceptionOrNull()?.message ?: "OpenRouter 인식 실패"
-                    }
-
-                    CoverRecognitionEngine.ON_DEVICE_OCR -> {
-                        _uiState.update { it.copy(scanState = ScanState.RecognizingCover("온디바이스 OCR")) }
-                        val blocks = onDeviceCoverOcr.extractTextBlocks(jpegBytes)
-                        lastOcrBlocks = blocks
-                        if (blocks.isNotEmpty() || isLast) {
-                            _uiState.update {
-                                it.copy(
-                                    scanState = ScanState.OcrChipSelection(
-                                        blocks = blocks,
-                                        fallbackReason = lastErrorMessage ?: "온디바이스 OCR로 텍스트를 추출했습니다."
-                                    )
-                                )
-                            }
-                            return@launch
-                        }
-                    }
-                }
-            }
-
+            // Stage 2: On-device ML (OCR) only fallback when homeserver is unconfigured or unavailable
+            _uiState.update { it.copy(scanState = ScanState.RecognizingCover("온디바이스 OCR")) }
+            val blocks = onDeviceCoverOcr.extractTextBlocks(jpegBytes)
             _uiState.update {
                 it.copy(
                     scanState = ScanState.OcrChipSelection(
-                        blocks = lastOcrBlocks.orEmpty(),
-                        fallbackReason = lastErrorMessage ?: "설정된 AI 표지 인식 API 키가 없습니다."
+                        blocks = blocks,
+                        fallbackReason = lastErrorMessage
+                            ?: "홈서버 미연동 상태로 온디바이스 ML(OCR)로 텍스트를 추출했습니다."
                     )
                 )
             }

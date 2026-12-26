@@ -48,6 +48,20 @@ class HomeServerClient(
             json.decodeFromString(HomeServerHealthDto.serializer(), response.bodyAsText())
         }
 
+    suspend fun fetchClientConfig(
+        overrideConfig: HomeServerConfig? = null
+    ): Result<HomeServerClientConfigDto> = runCatching {
+        val cfg = overrideConfig ?: requireConfiguredConfig()
+        require(cfg.hasValidHttpsUrl && cfg.apiToken.trim().isNotEmpty()) {
+            "홈서버 주소와 토큰이 필요합니다."
+        }
+        val response = httpClient.get("${cfg.normalizedBaseUrl}/api/client-config") {
+            header(HttpHeaders.Authorization, "Bearer ${cfg.apiToken.trim()}")
+        }
+        ensureSuccess(response)
+        json.decodeFromString(HomeServerClientConfigDto.serializer(), response.bodyAsText())
+    }
+
     suspend fun findByIsbn(isbn13: String): Result<BookMetadata?> = runCatching {
         val cfg = requireConfiguredConfig()
         val response = httpClient.get("${cfg.normalizedBaseUrl}/api/books/isbn/$isbn13") {

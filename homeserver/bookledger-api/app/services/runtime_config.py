@@ -11,6 +11,8 @@ ALLOWED_RUNTIME_KEYS = (
     "google_books_api_key",
     "litellm_vision_model",
     "litellm_report_model",
+    "vision_model_priority",
+    "report_model_priority",
     "max_backup_snapshots",
     "max_backup_bytes",
     "max_upload_bytes",
@@ -23,6 +25,23 @@ ALLOWED_RUNTIME_KEYS = (
 INTERNAL_KEYS = {"admin_password_hash"}
 SECRET_KEYS = {"nl_api_key", "google_books_api_key", "webhook_url"}
 DEFAULT_WEBHOOK_EVENTS = "login_fail,litellm_error,backup_done"
+DEFAULT_VISION_MODEL_PRIORITY = "gemini-flash,gemini-flash-lite,gemma-vision,openrouter-free-vision"
+DEFAULT_REPORT_MODEL_PRIORITY = "gemini-flash,gemini-flash-lite,gemma-vision"
+
+
+def _parse_model_list(raw: str, fallback: str) -> tuple[str, ...]:
+    items: list[str] = []
+    seen: set[str] = set()
+    for part in raw.replace("\n", ",").split(","):
+        cleaned = part.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            items.append(cleaned)
+    if items:
+        return tuple(items)
+    if raw != fallback:
+        return _parse_model_list(fallback, fallback)
+    return ()
 
 
 @dataclass(frozen=True)
@@ -31,6 +50,8 @@ class EffectiveRuntimeConfig:
     google_books_api_key: str
     litellm_vision_model: str
     litellm_report_model: str
+    vision_model_priority: tuple[str, ...]
+    report_model_priority: tuple[str, ...]
     max_backup_snapshots: int
     max_backup_bytes: int
     max_upload_bytes: int
@@ -76,6 +97,14 @@ class RuntimeConfigProvider:
             or s.litellm_vision_model,
             litellm_report_model=self._str("litellm_report_model", s.litellm_report_model).strip()
             or s.litellm_report_model,
+            vision_model_priority=_parse_model_list(
+                self._str("vision_model_priority", DEFAULT_VISION_MODEL_PRIORITY),
+                DEFAULT_VISION_MODEL_PRIORITY,
+            ),
+            report_model_priority=_parse_model_list(
+                self._str("report_model_priority", DEFAULT_REPORT_MODEL_PRIORITY),
+                DEFAULT_REPORT_MODEL_PRIORITY,
+            ),
             max_backup_snapshots=self._int("max_backup_snapshots", s.max_backup_snapshots, 1),
             max_backup_bytes=self._int("max_backup_bytes", s.max_backup_bytes, 1024),
             max_upload_bytes=self._int("max_upload_bytes", s.max_upload_bytes, 1024),
@@ -113,6 +142,16 @@ class RuntimeConfigProvider:
                 "value": eff.litellm_report_model,
                 "default": self._settings.litellm_report_model,
                 "overridden": self._override_flag("litellm_report_model"),
+            },
+            "vision_model_priority": {
+                "value": list(eff.vision_model_priority),
+                "default": list(_parse_model_list(DEFAULT_VISION_MODEL_PRIORITY, DEFAULT_VISION_MODEL_PRIORITY)),
+                "overridden": self._override_flag("vision_model_priority"),
+            },
+            "report_model_priority": {
+                "value": list(eff.report_model_priority),
+                "default": list(_parse_model_list(DEFAULT_REPORT_MODEL_PRIORITY, DEFAULT_REPORT_MODEL_PRIORITY)),
+                "overridden": self._override_flag("report_model_priority"),
             },
             "max_backup_snapshots": {
                 "value": eff.max_backup_snapshots,

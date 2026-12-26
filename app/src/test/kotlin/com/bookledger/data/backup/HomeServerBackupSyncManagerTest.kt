@@ -6,7 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.db.entity.BookEntity
 import com.bookledger.data.local.file.CoverImageManager
+import com.bookledger.data.local.prefs.UserPreferencesRepository
 import com.bookledger.data.remote.homeserver.HomeServerClient
+import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.HomeServerConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -209,5 +211,56 @@ class HomeServerBackupSyncManagerTest {
         assertEquals(coverRelPath, restoredBook.coverLocalPath)
         val restoredCoverFile = coverManager.resolveCoverFile(coverRelPath)!!
         assertArrayEquals(coverBytes, restoredCoverFile.readBytes())
+    }
+
+    @Test
+    fun encryptedBackupExcludesGeminiAndOpenRouterKeysFromSettingsSnapshot() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesRepository(context)
+        prefs.saveApiKeys(ApiKeysConfig(nlApiKey = "nl-only-key"))
+
+        database.bookDao().insert(
+            BookEntity(
+                uuid = "book-settings-1",
+                isbn13 = "9788966260959",
+                title = "설정 백업 테스트",
+                author = "저자",
+                categoryL1 = "기술과학",
+                totalPages = 100,
+                source = "NATIONAL_LIBRARY",
+                createdAt = 1_000L,
+                updatedAt = 1_000L
+            )
+        )
+
+        var storedArchive: ByteArray? = null
+        val engine = MockEngine { req ->
+            storedArchive = req.body.toByteArray()
+            respond(
+                content = """{"filename":"bookledger_backup_20261226_100000.blbak","sourceMode":"manual","schemaVersion":2,"appVersion":"1.2.0","bookCount":1,"sizeBytes":${storedArchive!!.size},"sha256":"abc","createdAt":1000}""",
+                status = HttpStatusCode.Created,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+
+        val syncManager = HomeServerBackupSyncManager(
+            backupManager = backupManager,
+            homeServerClient = HomeServerClient(
+                httpClient = HttpClient(engine),
+                visionHttpClient = HttpClient(engine),
+                configProvider = { config }
+            ),
+            userPreferences = prefs
+        )
+
+        val up = syncManager.backupEncryptedNow(passphrase = "my-secret-pass")
+        assertTrue(up.isSuccess)
+        val unpacked = EncryptedBackupArchive.decryptAndUnpack(storedArchive!!, "my-secret-pass").getOrThrow()
+        assertEquals("nl-only-key", unpacked.settings?.nlApiKey)
+        assertEquals("", unpacked.settings?.geminiApiKey)
+        assertEquals("", unpacked.settings?.openRouterApiKey)
+        assertTrue(unpacked.settings?.engineOrder.isNullOrEmpty())
+        assertTrue(unpacked.settings?.geminiModels.isNullOrEmpty())
+        assertTrue(unpacked.settings?.openRouterModels.isNullOrEmpty())
     }
 }

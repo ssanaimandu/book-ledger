@@ -313,9 +313,24 @@ def build_admin_router(
 
     @router.get("/admin/api/settings", dependencies=[Depends(require_admin)])
     async def admin_get_settings() -> dict[str, Any]:
+        default_aliases = [
+            "gemini-flash",
+            "gemini-flash-lite",
+            "gemma-vision",
+            "openrouter-free-vision",
+            "book-cover-vision",
+            "book-report-text",
+        ]
+        live_models: list[str] = []
+        list_fn = getattr(state["litellm"], "list_models", None)
+        if list_fn is not None:
+            live_models = await list_fn()
+        available_models = sorted(set(default_aliases + live_models))
         return {
             "settings": runtime_cfg.to_admin_view(),
+            "availableModels": available_models,
             "passwordOverridden": bool(runtime_cfg.effective.admin_password_hash),
+            "resetAdminPasswordActive": cfg.reset_admin_password,
             "envOnlyNotice": "GEMINI_API_KEY, OPENROUTER_API_KEY, TS_AUTHKEY, LITELLM_MASTER_KEY는 보안을 위해 홈서버 .env에서만 관리합니다.",
         }
 
@@ -372,6 +387,32 @@ def build_admin_router(
                         detail="올바른 모델 별칭 형식이 아닙니다.",
                     )
                 to_save[key] = model
+            elif key in ("vision_model_priority", "report_model_priority"):
+                raw_items = (
+                    raw_val
+                    if isinstance(raw_val, list)
+                    else str(raw_val or "").replace("\n", ",").split(",")
+                )
+                cleaned: list[str] = []
+                seen: set[str] = set()
+                for item in raw_items:
+                    model = str(item or "").strip()
+                    if not model:
+                        continue
+                    if not re.match(r"^[a-zA-Z0-9._:/-]{1,120}$", model):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"올바른 모델 별칭 형식이 아닙니다: {model}",
+                        )
+                    if model not in seen:
+                        seen.add(model)
+                        cleaned.append(model)
+                if not cleaned:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="최소 1개 이상의 모델을 지정해야 합니다.",
+                    )
+                to_save[key] = ",".join(cleaned)
             elif key == "webhook_events":
                 allowed = {"login_fail", "litellm_error", "backup_done"}
                 raw_events = [e.strip() for e in str(raw_val or "").split(",") if e.strip()]

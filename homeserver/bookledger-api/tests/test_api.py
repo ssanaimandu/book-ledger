@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -15,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import Settings
 from app.main import create_app
 from app.services.book_lookup import normalize_isbn13, parse_nl_items, parse_page_count
-from app.services.litellm_client import parse_extracted_query
+from app.services.litellm_client import LiteLLMClient, parse_extracted_query
 
 
 def make_jpeg_bytes(size: tuple[int, int] = (32, 32)) -> bytes:
@@ -570,6 +572,136 @@ class BookLedgerApiTests(unittest.TestCase):
 
             invalid = client.put("/api/covers/a", headers=self.headers, content=jpg)
             self.assertEqual(invalid.status_code, 400)
+
+    def test_client_config_endpoint(self) -> None:
+        with TestClient(self.app) as client:
+            unauth = client.get("/api/client-config")
+            self.assertEqual(unauth.status_code, 401)
+
+            ok = client.get("/api/client-config", headers=self.headers)
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(
+                ok.json(),
+                {"userId": "default", "nlApiKey": "dummy-nl-key"},
+            )
+
+    def test_litellm_priority_fallback(self) -> None:
+        calls: list[str] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            payload = json.loads(request.content.decode("utf-8"))
+            model = payload["model"]
+            calls.append(model)
+            if model == "gemini-flash":
+                return httpx.Response(429, text="rate limited")
+            return httpx.Response(
+                200,
+                json={
+                    "model": model,
+                    "choices": [
+                        {"message": {"content": '{"title":"토지","author":"박경리","publisher":"마로니에북스"}'}}
+                    ],
+                },
+            )
+
+        async def run():
+            transport = httpx.MockTransport(handler)
+            async with httpx.AsyncClient(transport=transport) as http:
+                client = LiteLLMClient(
+                    http_client=http,
+                    base_url="http://litellm.local/v1",
+                    master_key="sk-test",
+                    vision_priority_provider=lambda: ("gemini-flash", "gemini-flash-lite", "gemma-vision"),
+                )
+                return await client.extract_book_query(make_jpeg_bytes())
+
+        extracted, model_used = asyncio.run(run())
+        self.assertEqual(calls, ["gemini-flash", "gemini-flash-lite"])
+        self.assertEqual(model_used, "gemini-flash-lite")
+        self.assertEqual(extracted["title"], "토지")
+
+    def test_admin_model_priority_update_and_reset(self) -> None:
+        settings = Settings(
+            api_token="default-tok",
+            admin_password="admin-password-test",
+            data_dir=Path(self._tmp.name) / "prio",
+        )
+        app = create_app(settings=settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        with TestClient(app) as client:
+            self.assertEqual(
+                client.post("/admin/api/login", json={"password": "admin-password-test"}).status_code,
+                200,
+            )
+            initial = client.get("/admin/api/settings").json()
+            self.assertIn("availableModels", initial)
+            self.assertEqual(
+                initial["settings"]["vision_model_priority"]["value"],
+                ["gemini-flash", "gemini-flash-lite", "gemma-vision", "openrouter-free-vision"],
+            )
+
+            put = client.put(
+                "/admin/api/settings",
+                json={
+                    "vision_model_priority": ["gemma-vision", "gemini-flash", "gemma-vision"],
+                    "report_model_priority": "gemini-flash-lite, gemini-flash",
+                },
+            )
+            self.assertEqual(put.status_code, 200)
+            updated = put.json()["settings"]
+            self.assertEqual(updated["vision_model_priority"]["value"], ["gemma-vision", "gemini-flash"])
+            self.assertTrue(updated["vision_model_priority"]["overridden"])
+            self.assertEqual(updated["report_model_priority"]["value"], ["gemini-flash-lite", "gemini-flash"])
+
+            bad = client.put("/admin/api/settings", json={"vision_model_priority": []})
+            self.assertEqual(bad.status_code, 400)
+
+            rst = client.delete("/admin/api/settings/vision_model_priority")
+            self.assertEqual(rst.status_code, 200)
+            self.assertEqual(
+                rst.json()["settings"]["vision_model_priority"]["value"],
+                ["gemini-flash", "gemini-flash-lite", "gemma-vision", "openrouter-free-vision"],
+            )
+
+    def test_reset_admin_password_env_flag(self) -> None:
+        data_dir = Path(self._tmp.name) / "reset_pw"
+        normal_settings = Settings(
+            api_token="default-tok",
+            admin_password="env-initial-password",
+            reset_admin_password=False,
+            data_dir=data_dir,
+        )
+        app1 = create_app(settings=normal_settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        with TestClient(app1) as client:
+            self.assertEqual(client.post("/admin/api/login", json={"password": "env-initial-password"}).status_code, 200)
+            self.assertEqual(
+                client.post(
+                    "/admin/api/password",
+                    json={"currentPassword": "env-initial-password", "newPassword": "db-custom-password-123"},
+                ).status_code,
+                200,
+            )
+            self.assertFalse(client.get("/admin/api/settings").json()["resetAdminPasswordActive"])
+
+        # Restart without reset flag -> DB password must persist
+        app2 = create_app(settings=normal_settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        with TestClient(app2) as client:
+            self.assertEqual(client.post("/admin/api/login", json={"password": "env-initial-password"}).status_code, 401)
+            self.assertEqual(client.post("/admin/api/login", json={"password": "db-custom-password-123"}).status_code, 200)
+
+        # Restart with reset flag -> DB override cleared, .env password restored
+        reset_settings = Settings(
+            api_token="default-tok",
+            admin_password="env-initial-password",
+            reset_admin_password=True,
+            data_dir=data_dir,
+        )
+        app3 = create_app(settings=reset_settings, lookup_service=self.lookup, litellm_client=self.litellm)
+        with TestClient(app3) as client:
+            self.assertEqual(client.post("/admin/api/login", json={"password": "db-custom-password-123"}).status_code, 401)
+            self.assertEqual(client.post("/admin/api/login", json={"password": "env-initial-password"}).status_code, 200)
+            info = client.get("/admin/api/settings").json()
+            self.assertTrue(info["resetAdminPasswordActive"])
+            self.assertFalse(info["passwordOverridden"])
 
 
 if __name__ == "__main__":

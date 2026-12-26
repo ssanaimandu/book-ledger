@@ -94,6 +94,8 @@ class LiteLLMClient:
         report_model: str = "book-report-text",
         vision_model_provider: Any = None,
         report_model_provider: Any = None,
+        vision_priority_provider: Any = None,
+        report_priority_provider: Any = None,
     ) -> None:
         self._http = http_client
         self._base_url = base_url.rstrip("/")
@@ -102,6 +104,8 @@ class LiteLLMClient:
         self._report_model_static = report_model
         self._vision_model_provider = vision_model_provider
         self._report_model_provider = report_model_provider
+        self._vision_priority_provider = vision_priority_provider
+        self._report_priority_provider = report_priority_provider
 
     @property
     def _vision_model(self) -> str:
@@ -114,6 +118,28 @@ class LiteLLMClient:
         if self._report_model_provider is not None:
             return str(self._report_model_provider()).strip() or self._report_model_static
         return self._report_model_static
+
+    @staticmethod
+    def _normalize_models(raw: Any, fallback: str) -> list[str]:
+        items: list[str] = []
+        seen: set[str] = set()
+        if raw is not None:
+            for m in raw:
+                text = str(m).strip()
+                if text and text not in seen:
+                    seen.add(text)
+                    items.append(text)
+        return items if items else [fallback]
+
+    @property
+    def _vision_models(self) -> list[str]:
+        raw = self._vision_priority_provider() if self._vision_priority_provider is not None else None
+        return self._normalize_models(raw, self._vision_model)
+
+    @property
+    def _report_models(self) -> list[str]:
+        raw = self._report_priority_provider() if self._report_priority_provider is not None else None
+        return self._normalize_models(raw, self._report_model)
 
     @property
     def root_url(self) -> str:
@@ -128,82 +154,108 @@ class LiteLLMClient:
         except Exception:
             return "unreachable"
 
-    async def extract_book_query(
-        self, image_bytes: bytes, mime_type: str = "image/jpeg"
-    ) -> tuple[dict[str, str | None], str]:
+    async def list_models(self) -> list[str]:
+        if not self._master_key:
+            return []
+        try:
+            headers = {"Authorization": f"Bearer {self._master_key}"}
+            resp = await self._http.get(f"{self._base_url}/models", headers=headers, timeout=3.0)
+            if resp.status_code >= 400:
+                return []
+            body = resp.json()
+            data = body.get("data") if isinstance(body, dict) else None
+            if not isinstance(data, list):
+                return []
+            ids = {str(item.get("id") or "").strip() for item in data if isinstance(item, dict)}
+            return sorted(i for i in ids if i)
+        except Exception:
+            return []
+
+    async def _call_chat_with_priority(
+        self,
+        *,
+        models: list[str],
+        messages: list[dict[str, Any]],
+        temperature: float,
+        timeout: float,
+        parser: Any,
+        max_tokens: int | None = None,
+    ) -> tuple[Any, str]:
         if not self._master_key:
             raise RuntimeError("LITELLM_MASTER_KEY is not configured.")
 
-        encoded = base64.b64encode(image_bytes).decode("ascii")
-        payload: dict[str, Any] = {
-            "model": self._vision_model,
-            "temperature": 0.0,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": EXTRACTION_PROMPT},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
-                        },
-                    ],
-                }
-            ],
-        }
         headers = {
             "Authorization": f"Bearer {self._master_key}",
             "Content-Type": "application/json",
         }
-        resp = await self._http.post(
-            f"{self._base_url}/chat/completions",
-            json=payload,
-            headers=headers,
+        errors: list[str] = []
+        for model in models:
+            payload: dict[str, Any] = {
+                "model": model,
+                "temperature": temperature,
+                "messages": messages,
+            }
+            if max_tokens is not None:
+                payload["max_tokens"] = max_tokens
+            try:
+                resp = await self._http.post(
+                    f"{self._base_url}/chat/completions",
+                    json=payload,
+                    headers=headers,
+                    timeout=timeout,
+                )
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+                body = resp.json()
+                content = body["choices"][0]["message"]["content"]
+                if isinstance(content, list):
+                    content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+                parsed = parser(str(content))
+                model_used = str(body.get("model") or model)
+                return parsed, model_used
+            except Exception as exc:
+                errors.append(f"{model}: {exc}")
+
+        raise RuntimeError("All models failed: " + " | ".join(errors))
+
+    async def extract_book_query(
+        self, image_bytes: bytes, mime_type: str = "image/jpeg"
+    ) -> tuple[dict[str, str | None], str]:
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": EXTRACTION_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
+                    },
+                ],
+            }
+        ]
+        return await self._call_chat_with_priority(
+            models=self._vision_models,
+            messages=messages,
+            temperature=0.0,
             timeout=40.0,
+            parser=parse_extracted_query,
         )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LiteLLM error HTTP {resp.status_code}: {resp.text[:300]}")
-        body = resp.json()
-        content = body["choices"][0]["message"]["content"]
-        if isinstance(content, list):
-            content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
-        extracted = parse_extracted_query(str(content))
-        model_used = str(body.get("model") or self._vision_model)
-        return extracted, model_used
 
     async def generate_monthly_report(
         self, compact_summary_json: str
     ) -> tuple[dict[str, Any], str]:
-        if not self._master_key:
-            raise RuntimeError("LITELLM_MASTER_KEY is not configured.")
-
-        payload: dict[str, Any] = {
-            "model": self._report_model,
-            "temperature": 0.3,
-            "max_tokens": 450,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": REPORT_PROMPT + compact_summary_json,
-                }
-            ],
-        }
-        headers = {
-            "Authorization": f"Bearer {self._master_key}",
-            "Content-Type": "application/json",
-        }
-        resp = await self._http.post(
-            f"{self._base_url}/chat/completions",
-            json=payload,
-            headers=headers,
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "user",
+                "content": REPORT_PROMPT + compact_summary_json,
+            }
+        ]
+        return await self._call_chat_with_priority(
+            models=self._report_models,
+            messages=messages,
+            temperature=0.3,
+            max_tokens=450,
             timeout=35.0,
+            parser=parse_monthly_report,
         )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LiteLLM error HTTP {resp.status_code}: {resp.text[:300]}")
-        body = resp.json()
-        content = body["choices"][0]["message"]["content"]
-        if isinstance(content, list):
-            content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
-        report = parse_monthly_report(str(content))
-        model_used = str(body.get("model") or self._report_model)
-        return report, model_used

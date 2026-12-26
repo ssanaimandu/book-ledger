@@ -1,15 +1,14 @@
 package com.bookledger.data.local.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bookledger.domain.model.ApiKeysConfig
-import com.bookledger.domain.model.CoverRecognitionEngine
 import com.bookledger.domain.model.HomeServerConfig
-import com.bookledger.domain.model.RecognitionSettingsHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -24,28 +23,7 @@ class UserPreferencesRepository(private val context: Context) {
     val apiKeys: Flow<ApiKeysConfig> = context.dataStore.data
         .map { prefs ->
             ApiKeysConfig(
-                nlApiKey = prefs[KEY_NL_API_KEY].orEmpty(),
-                geminiApiKey = prefs[KEY_GEMINI_API_KEY].orEmpty(),
-                openRouterApiKey = prefs[KEY_OPENROUTER_API_KEY].orEmpty()
-            )
-        }
-
-    val recognitionEngineOrder: Flow<List<CoverRecognitionEngine>> = context.dataStore.data
-        .map { prefs -> RecognitionSettingsHelper.decodeEngineOrder(prefs[KEY_ENGINE_ORDER]) }
-
-    val geminiModels: Flow<List<String>> = context.dataStore.data
-        .map { prefs ->
-            RecognitionSettingsHelper.decodeModelList(
-                prefs[KEY_GEMINI_MODELS],
-                RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS
-            )
-        }
-
-    val openRouterModels: Flow<List<String>> = context.dataStore.data
-        .map { prefs ->
-            RecognitionSettingsHelper.decodeModelList(
-                prefs[KEY_OPENROUTER_MODELS],
-                RecognitionSettingsHelper.DEFAULT_OPENROUTER_MODELS
+                nlApiKey = prefs[KEY_NL_API_KEY].orEmpty()
             )
         }
 
@@ -72,36 +50,14 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun saveApiKeys(config: ApiKeysConfig) {
         context.dataStore.edit { prefs ->
             prefs[KEY_NL_API_KEY] = config.nlApiKey.trim()
-            prefs[KEY_GEMINI_API_KEY] = config.geminiApiKey.trim()
-            prefs[KEY_OPENROUTER_API_KEY] = config.openRouterApiKey.trim()
+            clearLegacyLlmKeys(prefs)
         }
     }
 
-    suspend fun getRecognitionEngineOrder(): List<CoverRecognitionEngine> = recognitionEngineOrder.first()
-
-    suspend fun setRecognitionEngineOrder(order: List<CoverRecognitionEngine>) {
+    suspend fun saveNlApiKey(nlApiKey: String) {
         context.dataStore.edit { prefs ->
-            prefs[KEY_ENGINE_ORDER] = RecognitionSettingsHelper.encodeEngineOrder(order)
-        }
-    }
-
-    suspend fun getGeminiModels(): List<String> = geminiModels.first()
-
-    suspend fun setGeminiModels(models: List<String>) {
-        val cleaned = models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-            .ifEmpty { RecognitionSettingsHelper.DEFAULT_GEMINI_MODELS }
-        context.dataStore.edit { prefs ->
-            prefs[KEY_GEMINI_MODELS] = RecognitionSettingsHelper.encodeModelList(cleaned)
-        }
-    }
-
-    suspend fun getOpenRouterModels(): List<String> = openRouterModels.first()
-
-    suspend fun setOpenRouterModels(models: List<String>) {
-        val cleaned = models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-            .ifEmpty { RecognitionSettingsHelper.DEFAULT_OPENROUTER_MODELS }
-        context.dataStore.edit { prefs ->
-            prefs[KEY_OPENROUTER_MODELS] = RecognitionSettingsHelper.encodeModelList(cleaned)
+            prefs[KEY_NL_API_KEY] = nlApiKey.trim()
+            clearLegacyLlmKeys(prefs)
         }
     }
 
@@ -114,7 +70,16 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[KEY_HS_API_TOKEN] = config.apiToken.trim()
             prefs[KEY_HS_AUTO_BACKUP] = config.autoBackupEnabled
             prefs[KEY_HS_FALLBACK_DIRECT] = config.fallbackToDirectKeys
+            clearLegacyLlmKeys(prefs)
         }
+    }
+
+    private fun clearLegacyLlmKeys(prefs: MutablePreferences) {
+        prefs.remove(KEY_GEMINI_API_KEY)
+        prefs.remove(KEY_OPENROUTER_API_KEY)
+        prefs.remove(KEY_ENGINE_ORDER)
+        prefs.remove(KEY_GEMINI_MODELS)
+        prefs.remove(KEY_OPENROUTER_MODELS)
     }
 
     companion object {

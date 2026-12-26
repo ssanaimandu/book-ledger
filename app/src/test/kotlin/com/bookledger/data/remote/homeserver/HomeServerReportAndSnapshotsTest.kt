@@ -62,4 +62,27 @@ class HomeServerReportAndSnapshotsTest {
         assertTrue(dlRes.isSuccess)
         assertEquals("BLBK-BYTES", dlRes.getOrThrow().toString(Charsets.UTF_8))
     }
+
+    @Test
+    fun fetchesClientConfigWithNlApiKey() = runTest {
+        val engine = MockEngine { req ->
+            assertEquals("/api/client-config", req.url.encodedPath)
+            assertEquals("Bearer secret-tok", req.headers[HttpHeaders.Authorization])
+            respond(
+                content = """{"userId":"wife","nlApiKey":"server-nl-key-123"}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val client = HomeServerClient(
+            httpClient = HttpClient(engine),
+            visionHttpClient = HttpClient(engine),
+            configProvider = { cfg }
+        )
+
+        val res = client.fetchClientConfig()
+        assertTrue(res.isSuccess)
+        assertEquals("wife", res.getOrThrow().userId)
+        assertEquals("server-nl-key-123", res.getOrThrow().nlApiKey)
+    }
 }
