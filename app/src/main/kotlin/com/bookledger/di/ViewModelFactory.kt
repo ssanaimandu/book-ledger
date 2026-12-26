@@ -52,14 +52,17 @@ class BookLedgerViewModelFactory(
             logicalDateProvider = container.logicalDateProvider,
             editingBookId = bookId,
             prefillIsbn = prefillIsbn,
-            pendingBookPrefill = container.pendingBookPrefill
+            pendingBookPrefill = container.pendingBookPrefill,
+            dueDateAlarmScheduler = container.dueDateAlarmScheduler
         ) as T
 
         modelClass.isAssignableFrom(BookDetailViewModel::class.java) -> BookDetailViewModel(
             bookId = requireNotNull(bookId) { "bookId is required for BookDetailViewModel" },
             bookRepository = container.bookRepository,
             userPreferences = container.userPreferences,
-            logicalDateProvider = container.logicalDateProvider
+            logicalDateProvider = container.logicalDateProvider,
+            coverImageManager = container.coverImageManager,
+            dueDateAlarmScheduler = container.dueDateAlarmScheduler
         ) as T
 
         modelClass.isAssignableFrom(StatsViewModel::class.java) -> StatsViewModel(
@@ -75,7 +78,9 @@ class BookLedgerViewModelFactory(
             bookLookupDataSource = container.bookLookupDataSource,
             homeServerClient = container.homeServerClient,
             homeServerCircuitBreaker = container.homeServerCircuitBreaker,
-            homeServerBackupSyncManager = container.homeServerBackupSyncManager
+            homeServerBackupSyncManager = container.homeServerBackupSyncManager,
+            bookRepository = container.bookRepository,
+            dueDateAlarmScheduler = container.dueDateAlarmScheduler
         ) as T
 
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

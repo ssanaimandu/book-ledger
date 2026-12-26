@@ -155,6 +155,7 @@ data class BookNoteEntity(
     @ColumnInfo(name = "page_number") val pageNumber: Int? = null,
     @ColumnInfo(name = "quote_text") val quoteText: String,
     @ColumnInfo(name = "memo_text") val memoText: String? = null,
+    @ColumnInfo(name = "photo_local_path") val photoLocalPath: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long
 )
 
@@ -209,6 +210,7 @@ fun BookNoteEntity.toDomain(): BookNote = BookNote(
     pageNumber = pageNumber,
     quoteText = quoteText,
     memoText = memoText,
+    photoLocalPath = photoLocalPath,
     createdAt = createdAt
 )
 

@@ -40,7 +40,7 @@ abstract class BookLedgerDatabase : RoomDatabase() {
     abstract fun backupDao(): BackupDao
 
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
         const val DATABASE_NAME = "book_ledger.db"
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -66,6 +66,12 @@ abstract class BookLedgerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE book_notes ADD COLUMN photo_local_path TEXT")
+            }
+        }
+
         // Note: fallbackToDestructiveMigration() is intentionally forbidden to prevent data loss.
         fun build(context: Context): BookLedgerDatabase =
             Room.databaseBuilder(
@@ -73,7 +79,7 @@ abstract class BookLedgerDatabase : RoomDatabase() {
                 BookLedgerDatabase::class.java,
                 DATABASE_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

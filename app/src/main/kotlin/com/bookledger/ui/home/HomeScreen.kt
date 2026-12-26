@@ -319,27 +319,39 @@ private fun LibraryBookCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    item.book.dueDate?.let { dueStr ->
-                        val due = runCatching { LocalDate.parse(dueStr) }.getOrNull()
-                        if (due != null && item.latestSession.status != SessionStatus.DONE) {
-                            val days = ChronoUnit.DAYS.between(logicalToday, due)
-                            val badgeText = when {
-                                days < 0 -> "연체 +${-days}일"
-                                days == 0L -> "반납 D-Day"
-                                else -> "반납 D-$days"
-                            }
-                            Surface(
-                                color = if (days <= 1) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                shape = MaterialTheme.shapes.small
-                            ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (days <= 1) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    maxLines = 1
-                                )
-                            }
+                }
+                item.book.dueDate?.let { dueStr ->
+                    val due = runCatching { LocalDate.parse(dueStr) }.getOrNull()
+                    if (due != null) {
+                        val isDone = item.latestSession.status == SessionStatus.DONE
+                        val days = ChronoUnit.DAYS.between(logicalToday, due)
+                        val label = when {
+                            isDone -> "반납일 $dueStr (완독)"
+                            days < 0 -> "반납일 $dueStr · 연체 +${-days}일"
+                            days == 0L -> "반납일 $dueStr · 오늘 반납"
+                            else -> "반납일 $dueStr · D-$days"
+                        }
+                        Surface(
+                            color = when {
+                                isDone -> MaterialTheme.colorScheme.surfaceVariant
+                                days <= 1 -> MaterialTheme.colorScheme.errorContainer
+                                else -> MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = when {
+                                    isDone -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    days <= 1 -> MaterialTheme.colorScheme.onErrorContainer
+                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

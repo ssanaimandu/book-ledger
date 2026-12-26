@@ -23,6 +23,9 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE id = :id")
     suspend fun findById(id: Long): BookEntity?
 
+    @Query("SELECT * FROM books WHERE due_date IS NOT NULL AND due_date != ''")
+    suspend fun findBooksWithDueDate(): List<BookEntity>
+
     @Query("SELECT * FROM books WHERE isbn13 = :isbn13 LIMIT 1")
     suspend fun findByIsbn13(isbn13: String): BookEntity?
 
@@ -231,6 +234,9 @@ interface BookNoteDao {
 
     @Query("SELECT * FROM book_notes WHERE book_id = :bookId ORDER BY created_at DESC, id DESC")
     suspend fun findByBookId(bookId: Long): List<BookNoteEntity>
+
+    @Query("SELECT * FROM book_notes WHERE id = :id")
+    suspend fun findById(id: Long): BookNoteEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(note: BookNoteEntity): Long

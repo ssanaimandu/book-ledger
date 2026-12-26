@@ -100,4 +100,43 @@ class MigrationAndNotesTagsTest {
         assertEquals(142, restoredNotes.single().pageNumber)
         assertEquals("깨끗한 코드는 한 가지를 잘 한다.", restoredNotes.single().quoteText)
     }
+
+    @Test
+    fun photoOnlyNotePersistsAndPreservesPhotoPathOnEncryptedRestore() = runTest {
+        val bookId = repository.createBookWithInitialSession(
+            isbn13 = "9788966260959",
+            title = "클린 코드",
+            subtitle = null,
+            author = "로버트 C. 마틴",
+            publisher = null,
+            pubYear = null,
+            rawCategory = null,
+            categoryL1 = "기술과학",
+            categoryL2 = null,
+            totalPages = 584,
+            coverUrl = null,
+            source = BookSource.MANUAL,
+            initialStatus = SessionStatus.READING,
+            links = emptyList()
+        )
+        val noteId = repository.addNote(
+            bookId = bookId,
+            pageNumber = 88,
+            quoteText = "",
+            memoText = null,
+            photoLocalPath = "covers/note_abc.webp",
+            noteUuid = "note-uuid-photo-1"
+        )
+        assertTrue(noteId > 0L)
+
+        val exported = backupManager.exportToJson()
+        database.bookDao().deleteById(bookId)
+
+        val restore = backupManager.restoreFromJson(exported, preserveCoverPaths = true)
+        assertTrue(restore.isSuccess)
+        val restoredNote = repository.observeNotes(bookId).first().single()
+        assertEquals(88, restoredNote.pageNumber)
+        assertEquals("", restoredNote.quoteText)
+        assertEquals("covers/note_abc.webp", restoredNote.photoLocalPath)
+    }
 }

@@ -2,7 +2,9 @@ package com.bookledger.ui.detail
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bookledger.data.local.file.CoverImageManager
 import com.bookledger.data.local.prefs.UserPreferencesRepository
+import com.bookledger.data.notification.DueDateAlarmScheduler
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.LogMutationResult
 import com.bookledger.domain.logic.LogicalDateProvider
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.UUID
 
 data class BookDetailUiState(
     val book: Book? = null,
@@ -55,7 +58,9 @@ class BookDetailViewModel(
     private val bookId: Long,
     private val bookRepository: BookRepository,
     private val userPreferences: UserPreferencesRepository,
-    private val logicalDateProvider: LogicalDateProvider
+    private val logicalDateProvider: LogicalDateProvider,
+    private val coverImageManager: CoverImageManager? = null,
+    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null
 ) : ViewModel() {
 
     private val selectedSessionId = MutableStateFlow<Long?>(null)
@@ -243,29 +248,38 @@ class BookDetailViewModel(
 
     fun deleteBook() {
         viewModelScope.launch {
+            dueDateAlarmScheduler?.cancelForBook(bookId)
             bookRepository.deleteBook(bookId)
             _effects.send(BookDetailUiEffect.BookDeleted)
         }
     }
 
-    fun addNote(pageNumber: Int?, quoteText: String, memoText: String?) {
-        if (quoteText.isBlank()) {
+    fun addNote(pageNumber: Int?, quoteText: String, memoText: String?, photoBytes: ByteArray? = null) {
+        if (quoteText.isBlank() && memoText.isNullOrBlank() && photoBytes == null) {
             viewModelScope.launch {
-                _effects.send(BookDetailUiEffect.ShowSnackbar("문장 또는 메모 내용을 입력해 주세요."))
+                _effects.send(BookDetailUiEffect.ShowSnackbar("사진, 문장 또는 메모 중 하나 이상 입력해 주세요."))
             }
             return
         }
         viewModelScope.launch {
             runCatching {
+                val noteUuid = UUID.randomUUID().toString()
+                val savedPhotoPath = if (photoBytes != null && coverImageManager != null) {
+                    coverImageManager.saveNotePhotoFromBytes(noteUuid, photoBytes)
+                } else {
+                    null
+                }
                 bookRepository.addNote(
                     bookId = bookId,
                     pageNumber = pageNumber,
                     quoteText = quoteText,
-                    memoText = memoText
+                    memoText = memoText,
+                    photoLocalPath = savedPhotoPath,
+                    noteUuid = noteUuid
                 )
             }.fold(
                 onSuccess = {
-                    _effects.send(BookDetailUiEffect.ShowSnackbar("메모/하이라이트를 저장했습니다."))
+                    _effects.send(BookDetailUiEffect.ShowSnackbar("하이라이트/메모를 저장했습니다."))
                 },
                 onFailure = { error ->
                     _effects.send(BookDetailUiEffect.ShowSnackbar(error.message ?: "메모 저장 실패"))

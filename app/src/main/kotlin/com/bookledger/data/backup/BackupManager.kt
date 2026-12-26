@@ -91,7 +91,7 @@ class BackupManager(
             backupDao.insertSessions(validated.data.readingSessions.map { it.toEntity() })
             backupDao.insertLogs(validated.data.readingLogs.map { it.toEntity() })
             if (validated.data.bookNotes.isNotEmpty()) {
-                backupDao.insertNotes(validated.data.bookNotes.map { it.toEntity() })
+                backupDao.insertNotes(validated.data.bookNotes.map { it.toEntity(preserveCoverPaths) })
             }
         }
 
@@ -240,16 +240,18 @@ class BackupManager(
         pageNumber = pageNumber,
         quoteText = quoteText,
         memoText = memoText,
+        photoLocalPath = photoLocalPath,
         createdAt = createdAt
     )
 
-    private fun BackupBookNote.toEntity() = BookNoteEntity(
+    private fun BackupBookNote.toEntity(preserveCoverPaths: Boolean) = BookNoteEntity(
         id = id,
         uuid = uuid,
         bookId = bookId,
         pageNumber = pageNumber,
         quoteText = quoteText,
         memoText = memoText,
+        photoLocalPath = if (preserveCoverPaths) photoLocalPath else null,
         createdAt = createdAt
     )
 }

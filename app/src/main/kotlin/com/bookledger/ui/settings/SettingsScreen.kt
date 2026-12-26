@@ -2,10 +2,15 @@ package com.bookledger.ui.settings
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -43,6 +50,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +61,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +77,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bookledger.data.backup.EncryptedBackupArchive
 import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.domain.model.ApiKeysConfig
+import com.bookledger.domain.model.DueDateAlarmSettings
 import com.bookledger.domain.model.HomeServerConfig
+import com.bookledger.ui.theme.AppThemeStyle
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -116,6 +128,20 @@ fun SettingsScreen(
                 apiTestMessage = state.apiTestMessage,
                 onSave = viewModel::saveApiKeys,
                 onTestApi = viewModel::testBookApi
+            )
+        }
+
+        item {
+            ThemePickerCard(
+                selectedStyle = state.appThemeStyle,
+                onSelect = viewModel::setAppThemeStyle
+            )
+        }
+
+        item {
+            DueDateAlarmCard(
+                settings = state.dueDateAlarmSettings,
+                onUpdate = viewModel::updateDueDateAlarmSettings
             )
         }
 
@@ -667,4 +693,145 @@ private fun SecretKeyField(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+@Composable
+private fun ThemePickerCard(
+    selectedStyle: AppThemeStyle,
+    onSelect: (AppThemeStyle) -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("앱 테마 선택 (8종)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "선택한 테마가 앱 전체에 즉시 적용됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            AppThemeStyle.entries.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowItems.forEach { style ->
+                        val isSelected = style == selectedStyle
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSelect(style) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    style.previewColors.forEach { color ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .background(color)
+                                                .border(0.8.dp, Color.Gray.copy(alpha = 0.4f), CircleShape)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${style.code} · ${style.displayName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DueDateAlarmCard(
+    settings: DueDateAlarmSettings,
+    onUpdate: (DueDateAlarmSettings) -> Unit
+) {
+    val context = LocalContext.current
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onUpdate(settings.copy(enabled = granted))
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("도서관 반납일 알림", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Switch(
+                    checked = settings.enabled,
+                    onCheckedChange = { enable ->
+                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            onUpdate(settings.copy(enabled = enable))
+                        }
+                    }
+                )
+            }
+            Text(
+                "도서관 반납일이 설정된 도서에 대해 지정한 시점에 알림을 보냅니다. (기본값: 전날 12시)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text("알림 시점", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val dayOptions = listOf(0, 1, 2, 3, 7)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                dayOptions.forEachIndexed { index, days ->
+                    SegmentedButton(
+                        selected = settings.daysBefore == days,
+                        onClick = { onUpdate(settings.copy(daysBefore = days)) },
+                        enabled = settings.enabled,
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = dayOptions.size)
+                    ) {
+                        Text(if (days == 0) "당일" else "${days}일전", maxLines = 1)
+                    }
+                }
+            }
+
+            Text("알림 시각", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val hourOptions = listOf(9, 12, 18, 20)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                hourOptions.forEachIndexed { index, hour ->
+                    SegmentedButton(
+                        selected = settings.hour == hour,
+                        onClick = { onUpdate(settings.copy(hour = hour)) },
+                        enabled = settings.enabled,
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = hourOptions.size)
+                    ) {
+                        Text("${hour}시", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
 }

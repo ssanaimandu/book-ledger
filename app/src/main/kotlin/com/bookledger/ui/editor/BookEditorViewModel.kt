@@ -3,6 +3,7 @@ package com.bookledger.ui.editor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bookledger.data.local.prefs.UserPreferencesRepository
+import com.bookledger.data.notification.DueDateAlarmScheduler
 import com.bookledger.data.remote.cover.CoverResolver
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.domain.logic.IsbnNormalizer
@@ -70,7 +71,8 @@ class BookEditorViewModel(
     private val logicalDateProvider: LogicalDateProvider,
     private val editingBookId: Long?,
     private val prefillIsbn: String?,
-    private val pendingBookPrefill: MutableStateFlow<BookMetadata?>? = null
+    private val pendingBookPrefill: MutableStateFlow<BookMetadata?>? = null,
+    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BookEditorUiState(isEditing = editingBookId != null))
@@ -404,6 +406,13 @@ class BookEditorViewModel(
                 }
             }.fold(
                 onSuccess = { savedId ->
+                    dueDateAlarmScheduler?.let { scheduler ->
+                        val savedBook = bookRepository.findBook(savedId)
+                        if (savedBook != null) {
+                            val alarmSettings = userPreferences.getDueDateAlarmSettings()
+                            scheduler.scheduleForBook(savedBook, alarmSettings)
+                        }
+                    }
                     _uiState.update { it.copy(isSaving = false) }
                     _effects.send(BookEditorUiEffect.Saved(savedId))
                 },

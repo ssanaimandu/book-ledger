@@ -7,13 +7,17 @@ import com.bookledger.data.backup.HomeServerBackupOutcome
 import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.prefs.UserPreferencesRepository
+import com.bookledger.data.notification.DueDateAlarmScheduler
 import com.bookledger.data.remote.homeserver.HomeServerAuthException
 import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
+import com.bookledger.data.repository.BookRepository
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.model.ApiKeysConfig
+import com.bookledger.domain.model.DueDateAlarmSettings
 import com.bookledger.domain.model.HomeServerConfig
+import com.bookledger.ui.theme.AppThemeStyle
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +28,8 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val dayCutoffHour: Int = 0,
+    val appThemeStyle: AppThemeStyle = AppThemeStyle.EDITORIAL_BOOKSTORE,
+    val dueDateAlarmSettings: DueDateAlarmSettings = DueDateAlarmSettings(),
     val apiKeys: ApiKeysConfig = ApiKeysConfig(),
     val homeServerConfig: HomeServerConfig = HomeServerConfig(),
     val isTestingHomeServer: Boolean = false,
@@ -50,7 +56,9 @@ class SettingsViewModel(
     private val bookLookupDataSource: BookLookupDataSource,
     private val homeServerClient: HomeServerClient? = null,
     private val homeServerCircuitBreaker: HomeServerCircuitBreaker? = null,
-    private val homeServerBackupSyncManager: HomeServerBackupSyncManager? = null
+    private val homeServerBackupSyncManager: HomeServerBackupSyncManager? = null,
+    private val bookRepository: BookRepository? = null,
+    private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -75,6 +83,44 @@ class SettingsViewModel(
                 _uiState.update { it.copy(homeServerConfig = cfg) }
             }
         }
+        viewModelScope.launch {
+            userPreferences.appThemeStyle.collect { style ->
+                _uiState.update { it.copy(appThemeStyle = style) }
+            }
+        }
+        viewModelScope.launch {
+            userPreferences.dueDateAlarmSettings.collect { alarm ->
+                _uiState.update { it.copy(dueDateAlarmSettings = alarm) }
+            }
+        }
+    }
+
+    fun setAppThemeStyle(style: AppThemeStyle) {
+        viewModelScope.launch {
+            userPreferences.setAppThemeStyle(style)
+            _effects.send(SettingsUiEffect.ShowSnackbar("테마를 '${style.displayName}'(으)로 변경했습니다."))
+        }
+    }
+
+    fun updateDueDateAlarmSettings(settings: DueDateAlarmSettings) {
+        viewModelScope.launch {
+            userPreferences.saveDueDateAlarmSettings(settings)
+            rescheduleDueDateAlarms(settings)
+            val msg = if (settings.enabled) {
+                val dayLabel = if (settings.daysBefore == 0) "당일" else "${settings.daysBefore}일 전"
+                "반납일 알림 설정: $dayLabel ${settings.hour}시"
+            } else {
+                "반납일 알림을 껐습니다."
+            }
+            _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+        }
+    }
+
+    private suspend fun rescheduleDueDateAlarms(settings: DueDateAlarmSettings) {
+        val repo = bookRepository ?: return
+        val scheduler = dueDateAlarmScheduler ?: return
+        val books = repo.findBooksWithDueDate()
+        scheduler.rescheduleAll(books, settings)
     }
 
     fun saveHomeServerConfig(config: HomeServerConfig) {
@@ -283,6 +329,7 @@ class SettingsViewModel(
                         if (summary.restoredSettings) add("설정 포함")
                         if (!summary.wasEncrypted) add("기존 평문 백업")
                     }.joinToString(", ")
+                    rescheduleDueDateAlarms(userPreferences.getDueDateAlarmSettings())
                     val suffix = if (extra.isNotEmpty()) " ($extra)" else ""
                     _effects.send(
                         SettingsUiEffect.ShowSnackbar(

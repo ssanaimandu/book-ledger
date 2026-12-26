@@ -6,62 +6,156 @@
   <title>BookLedger 홈서버 관리</title>
   <style>
     :root {
-      --bg: #f5f7fb; --card: #ffffff; --text: #1b2430; --muted: #64748b;
-      --border: #e2e8f0; --primary: #2563eb; --primary-hover: #1d4ed8;
-      --danger: #dc2626; --ok: #16a34a; --warn: #d97706;
+      --bg: linear-gradient(135deg, #dbeafe 0%, #ede9fe 48%, #fce7f3 100%);
+      --card: rgba(255, 255, 255, 0.72);
+      --card-solid: rgba(255, 255, 255, 0.86);
+      --text: #1e1b4b;
+      --muted: #5b577b;
+      --border: rgba(255, 255, 255, 0.82);
+      --line: rgba(99, 102, 241, 0.14);
+      --primary: #7c3aed;
+      --primary-2: #2563eb;
+      --danger: #e11d48;
+      --ok: #059669;
+      --warn: #d97706;
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.45;
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background:
+        radial-gradient(circle at 12% 18%, rgba(124, 58, 237, 0.20), transparent 36%),
+        radial-gradient(circle at 86% 12%, rgba(14, 165, 233, 0.22), transparent 34%),
+        radial-gradient(circle at 75% 88%, rgba(236, 72, 153, 0.16), transparent 38%),
+        var(--bg);
+      background-attachment: fixed;
+      color: var(--text);
+      line-height: 1.45;
     }
-    .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 64px; }
-    header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: 22px; }
-    h2 { margin: 0 0 10px; font-size: 16px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 68px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 16px; gap: 12px; flex-wrap: wrap;
+      background: rgba(255, 255, 255, 0.56);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 14px 20px;
+      box-shadow: 0 10px 30px rgba(76, 29, 149, 0.08);
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; background: linear-gradient(135deg, #4f46e5, #7c3aed); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    h2 { margin: 0 0 10px; font-size: 16px; letter-spacing: -0.01em; color: var(--text); }
     .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
-    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-    .tab { background: #fff; color: var(--text); border: 1px solid var(--border); padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .tabs {
+      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
+      padding: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.52);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      box-shadow: 0 6px 20px rgba(76, 29, 149, 0.06);
+      width: fit-content; max-width: 100%;
+    }
+    .tab {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 7px 15px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: all .16s ease;
+    }
+    .tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.55); }
+    .tab.active {
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      color: #fff;
+      box-shadow: 0 6px 16px rgba(124, 58, 237, 0.28);
+    }
+    .card {
+      background: var(--card);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 10px 30px rgba(76, 29, 149, 0.08);
+    }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
-    .stat { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-    .stat .label { font-size: 12px; color: var(--muted); }
-    .stat .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
-    .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #e2e8f0; color: #334155; }
-    .badge.ok { background: #dcfce7; color: #166534; }
-    .badge.err { background: #fee2e2; color: #991b1b; }
-    .badge.warn { background: #fef3c7; color: #92400e; }
-    .badge.env { background: #dbeafe; color: #1e40af; }
+    .stat {
+      background: rgba(255, 255, 255, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      border-radius: 14px; padding: 14px;
+      box-shadow: 0 4px 14px rgba(76, 29, 149, 0.05);
+    }
+    .stat .label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .stat .val { font-size: 21px; font-weight: 800; margin-top: 4px; color: var(--text); letter-spacing: -0.02em; }
+    .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: rgba(124, 58, 237, 0.12); color: #5b21b6; }
+    .badge.ok { background: rgba(16, 185, 129, 0.16); color: #047857; }
+    .badge.err { background: rgba(225, 29, 72, 0.14); color: #be123c; }
+    .badge.warn { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+    .badge.env { background: rgba(14, 165, 233, 0.16); color: #0369a1; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
     .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 170px; }
     label { font-size: 12px; color: var(--muted); font-weight: 600; }
     input[type="text"], input[type="password"], input[type="number"], select {
-      padding: 8px 11px; border: 1px solid var(--border); border-radius: 8px;
-      font-size: 14px; background: #fff; color: var(--text); width: 100%;
+      padding: 9px 12px;
+      border: 1px solid rgba(99, 102, 241, 0.22);
+      border-radius: 11px;
+      font-size: 14px;
+      background: rgba(255, 255, 255, 0.78);
+      color: var(--text); width: 100%;
+      outline: none; transition: border-color .15s, box-shadow .15s;
     }
-    button { padding: 8px 14px; border: 1px solid transparent; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; background: var(--primary); color: #fff; }
-    button:hover { background: var(--primary-hover); }
-    button.ghost { background: #fff; color: var(--text); border-color: var(--border); }
-    button.ghost:hover { background: #f1f5f9; }
-    button.danger { background: var(--danger); }
-    button.sm { padding: 4px 9px; font-size: 12px; }
+    input:focus, select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.16);
+    }
+    button {
+      padding: 9px 15px; border: 1px solid transparent; border-radius: 11px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(124, 58, 237, 0.22);
+      transition: transform .12s ease, opacity .12s ease;
+    }
+    button:hover { opacity: 0.94; transform: translateY(-1px); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    button.ghost {
+      background: rgba(255, 255, 255, 0.68);
+      color: var(--text);
+      border-color: rgba(99, 102, 241, 0.22);
+      box-shadow: none;
+    }
+    button.ghost:hover { background: rgba(255, 255, 255, 0.92); }
+    button.danger {
+      background: linear-gradient(135deg, #f43f5e, #e11d48);
+      box-shadow: 0 4px 12px rgba(225, 29, 72, 0.2);
+    }
+    button.sm { padding: 5px 10px; font-size: 12px; border-radius: 9px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 8px 7px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    th { font-size: 12px; color: var(--muted); font-weight: 600; }
-    .table-wrap { overflow-x: auto; }
-    .bar-bg { background: #e2e8f0; border-radius: 999px; height: 10px; width: 100%; overflow: hidden; }
-    .bar-fill { background: var(--primary); height: 100%; border-radius: 999px; }
-    .toast { position: fixed; right: 16px; bottom: 16px; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 50; }
-    .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 40; }
-    .modal { background: #fff; border-radius: 12px; max-width: 520px; width: 100%; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.2); }
-    .token-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f1f5f9; padding: 10px 12px; border-radius: 8px; word-break: break-all; border: 1px solid var(--border); margin: 10px 0; }
-    .qr-box { display: flex; justify-content: center; margin: 10px 0; background: #fff; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { font-size: 12px; color: var(--muted); font-weight: 700; background: rgba(124, 58, 237, 0.05); }
+    tbody tr:hover { background: rgba(255, 255, 255, 0.45); }
+    .table-wrap { overflow-x: auto; border-radius: 12px; }
+    .bar-bg { background: rgba(124, 58, 237, 0.14); border-radius: 999px; height: 10px; width: 100%; overflow: hidden; }
+    .bar-fill { background: linear-gradient(90deg, #7c3aed, #0ea5e9); height: 100%; border-radius: 999px; }
+    .toast {
+      position: fixed; right: 16px; bottom: 16px;
+      background: rgba(30, 27, 75, 0.92); backdrop-filter: blur(10px);
+      color: #fff; padding: 11px 16px; border-radius: 12px; font-size: 13px;
+      display: none; z-index: 50; box-shadow: 0 10px 26px rgba(30, 27, 75, 0.28);
+    }
+    .modal-bg { position: fixed; inset: 0; background: rgba(30, 27, 75, 0.36); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 40; }
+    .modal {
+      background: var(--card-solid); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--border);
+      border-radius: 20px; max-width: 520px; width: 100%; padding: 22px;
+      box-shadow: 0 24px 60px rgba(76, 29, 149, 0.22);
+    }
+    .token-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(255, 255, 255, 0.8); padding: 10px 12px; border-radius: 10px; word-break: break-all; border: 1px solid var(--line); margin: 10px 0; }
+    .qr-box { display: flex; justify-content: center; margin: 10px 0; background: #fff; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
     .qr-box img { width: 220px; height: 220px; }
-    .note { font-size: 12px; color: var(--muted); background: #f8fafc; border-left: 3px solid var(--primary); padding: 8px 12px; border-radius: 4px; margin-top: 10px; }
+    .note { font-size: 12px; color: var(--muted); background: rgba(255, 255, 255, 0.55); border-left: 3px solid var(--primary); padding: 9px 12px; border-radius: 8px; margin-top: 10px; }
     .err-text { color: var(--danger); font-size: 13px; margin-top: 8px; }
     .hidden { display: none !important; }
-    .login-box { max-width: 380px; margin: 80px auto; }
+    .login-box { max-width: 400px; margin: 90px auto; }
     .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .nowrap-table th, .nowrap-table td { white-space: nowrap; }
@@ -69,7 +163,7 @@
     .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
     .chk-row { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
     .chk-row label { display: flex; gap: 5px; align-items: center; color: var(--text); font-weight: 500; cursor: pointer; }
-    code.tok { font-size: 12px; word-break: break-all; background: #f1f5f9; padding: 2px 6px; border-radius: 4px; }
+    code.tok { font-size: 12px; word-break: break-all; background: rgba(255, 255, 255, 0.72); padding: 2px 6px; border-radius: 6px; }
   </style>
 </head>
 <body>

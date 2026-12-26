@@ -110,25 +110,37 @@ class BookRepository(
         bookId: Long,
         pageNumber: Int?,
         quoteText: String,
-        memoText: String?
+        memoText: String?,
+        photoLocalPath: String? = null,
+        noteUuid: String = UUID.randomUUID().toString()
     ): Long {
         val cleanQuote = quoteText.trim()
-        require(cleanQuote.isNotEmpty()) { "메모 또는 문장을 입력해 주세요." }
+        val cleanMemo = memoText?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPhoto = photoLocalPath?.takeIf { it.isNotBlank() }
+        require(cleanQuote.isNotEmpty() || cleanPhoto != null || cleanMemo != null) {
+            "사진, 문장 또는 메모 중 하나 이상 입력해 주세요."
+        }
         return database.bookNoteDao().insert(
             BookNoteEntity(
-                uuid = UUID.randomUUID().toString(),
+                uuid = noteUuid,
                 bookId = bookId,
                 pageNumber = pageNumber?.takeIf { it > 0 },
                 quoteText = cleanQuote,
-                memoText = memoText?.trim()?.takeIf { it.isNotEmpty() },
+                memoText = cleanMemo,
+                photoLocalPath = cleanPhoto,
                 createdAt = nowMillis()
             )
         )
     }
 
     suspend fun deleteNote(noteId: Long) {
+        val existing = database.bookNoteDao().findById(noteId)
         database.bookNoteDao().deleteById(noteId)
+        existing?.photoLocalPath?.let { coverImageManager?.deleteCover(it) }
     }
+
+    suspend fun findBooksWithDueDate(): List<Book> =
+        database.bookDao().findBooksWithDueDate().map { it.toDomain() }
 
     suspend fun findBook(bookId: Long): Book? = database.bookDao().findById(bookId)?.toDomain()
 

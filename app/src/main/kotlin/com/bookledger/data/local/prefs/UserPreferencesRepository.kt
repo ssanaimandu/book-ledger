@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bookledger.domain.model.ApiKeysConfig
+import com.bookledger.domain.model.DueDateAlarmSettings
 import com.bookledger.domain.model.HomeServerConfig
+import com.bookledger.ui.theme.AppThemeStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,6 +37,18 @@ class UserPreferencesRepository(private val context: Context) {
                 apiToken = prefs[KEY_HS_API_TOKEN].orEmpty(),
                 autoBackupEnabled = prefs[KEY_HS_AUTO_BACKUP] ?: false,
                 fallbackToDirectKeys = prefs[KEY_HS_FALLBACK_DIRECT] ?: true
+            )
+        }
+
+    val appThemeStyle: Flow<AppThemeStyle> = context.dataStore.data
+        .map { prefs -> AppThemeStyle.fromName(prefs[KEY_APP_THEME_STYLE]) }
+
+    val dueDateAlarmSettings: Flow<DueDateAlarmSettings> = context.dataStore.data
+        .map { prefs ->
+            DueDateAlarmSettings(
+                enabled = prefs[KEY_DUE_ALARM_ENABLED] ?: true,
+                daysBefore = (prefs[KEY_DUE_ALARM_DAYS_BEFORE] ?: 1).coerceIn(0, 30),
+                hour = (prefs[KEY_DUE_ALARM_HOUR] ?: 12).coerceIn(0, 23)
             )
         }
 
@@ -74,6 +88,22 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun getAppThemeStyle(): AppThemeStyle = appThemeStyle.first()
+
+    suspend fun setAppThemeStyle(style: AppThemeStyle) {
+        context.dataStore.edit { prefs -> prefs[KEY_APP_THEME_STYLE] = style.name }
+    }
+
+    suspend fun getDueDateAlarmSettings(): DueDateAlarmSettings = dueDateAlarmSettings.first()
+
+    suspend fun saveDueDateAlarmSettings(settings: DueDateAlarmSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_DUE_ALARM_ENABLED] = settings.enabled
+            prefs[KEY_DUE_ALARM_DAYS_BEFORE] = settings.daysBefore.coerceIn(0, 30)
+            prefs[KEY_DUE_ALARM_HOUR] = settings.hour.coerceIn(0, 23)
+        }
+    }
+
     private fun clearLegacyLlmKeys(prefs: MutablePreferences) {
         prefs.remove(KEY_GEMINI_API_KEY)
         prefs.remove(KEY_OPENROUTER_API_KEY)
@@ -95,5 +125,9 @@ class UserPreferencesRepository(private val context: Context) {
         private val KEY_HS_API_TOKEN = stringPreferencesKey("hs_api_token")
         private val KEY_HS_AUTO_BACKUP = booleanPreferencesKey("hs_auto_backup")
         private val KEY_HS_FALLBACK_DIRECT = booleanPreferencesKey("hs_fallback_direct")
+        private val KEY_APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
+        private val KEY_DUE_ALARM_ENABLED = booleanPreferencesKey("due_alarm_enabled")
+        private val KEY_DUE_ALARM_DAYS_BEFORE = intPreferencesKey("due_alarm_days_before")
+        private val KEY_DUE_ALARM_HOUR = intPreferencesKey("due_alarm_hour")
     }
 }

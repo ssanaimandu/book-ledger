@@ -42,6 +42,7 @@ data class BackupBookNote(
     @SerialName("page_number") val pageNumber: Int? = null,
     @SerialName("quote_text") val quoteText: String,
     @SerialName("memo_text") val memoText: String? = null,
+    @SerialName("photo_local_path") val photoLocalPath: String? = null,
     @SerialName("created_at") val createdAt: Long
 )
 

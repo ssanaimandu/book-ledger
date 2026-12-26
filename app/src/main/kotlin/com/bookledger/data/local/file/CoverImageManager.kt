@@ -52,6 +52,29 @@ class CoverImageManager(
         }.getOrNull()
     }
 
+    suspend fun saveNotePhotoFromBytes(noteUuid: String, rawBytes: ByteArray): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val original = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return@withContext null
+            val scaled = scaleDownIfNeeded(original, MAX_NOTE_WIDTH_PX)
+            val relativePath = "$COVERS_FOLDER/note_$noteUuid.webp"
+            val outputFile = File(context.filesDir, relativePath)
+            outputFile.parentFile?.mkdirs()
+
+            val compressFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            FileOutputStream(outputFile).use { stream ->
+                scaled.compress(compressFormat, NOTE_WEBP_QUALITY, stream)
+            }
+            if (scaled !== original) scaled.recycle()
+            original.recycle()
+            relativePath
+        }.getOrNull()
+    }
+
     fun resolveCoverFile(relativePath: String?): File? {
         if (relativePath.isNullOrBlank()) return null
         val file = File(context.filesDir, relativePath)
@@ -97,5 +120,7 @@ class CoverImageManager(
         const val COVERS_FOLDER = "covers"
         const val MAX_WIDTH_PX = 600
         const val WEBP_QUALITY = 80
+        const val MAX_NOTE_WIDTH_PX = 1280
+        const val NOTE_WEBP_QUALITY = 82
     }
 }

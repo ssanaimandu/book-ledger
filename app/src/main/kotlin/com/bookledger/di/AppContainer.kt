@@ -7,6 +7,7 @@ import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
 import com.bookledger.data.local.file.CoverImageManager
 import com.bookledger.data.local.prefs.UserPreferencesRepository
+import com.bookledger.data.notification.DueDateAlarmScheduler
 import com.bookledger.data.remote.CoverEnrichingBookLookupDataSource
 import com.bookledger.data.remote.HttpClientFactory
 import com.bookledger.data.remote.cover.CoverResolver
@@ -39,6 +40,7 @@ interface AppContainer {
     val statsRepository: StatsRepository
     val backupManager: BackupManager
     val homeServerBackupSyncManager: HomeServerBackupSyncManager
+    val dueDateAlarmScheduler: DueDateAlarmScheduler
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -137,5 +139,9 @@ class DefaultAppContainer(context: Context) : AppContainer {
             userPreferences = userPreferences,
             coverImageManager = coverImageManager
         )
+    }
+
+    override val dueDateAlarmScheduler: DueDateAlarmScheduler by lazy {
+        DueDateAlarmScheduler(appContext)
     }
 }

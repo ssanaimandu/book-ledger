@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,19 +23,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -49,6 +54,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -61,12 +67,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.bookledger.domain.model.BookNote
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.ReadingLog
@@ -76,11 +86,12 @@ import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.QuickLogBottomSheet
 import com.bookledger.ui.components.StatusBadge
 import com.bookledger.ui.components.TempCaptureFile
-import com.bookledger.ui.scanner.MlKitKoreanCoverOcr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -204,6 +215,58 @@ fun BookDetailScreen(
                         )
                         book.isbn13?.let {
                             Text("ISBN $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            book.dueDate?.let { dueStr ->
+                item {
+                    val due = runCatching { LocalDate.parse(dueStr) }.getOrNull()
+                    if (due != null) {
+                        val isDone = session.status == SessionStatus.DONE
+                        val days = ChronoUnit.DAYS.between(state.logicalToday, due)
+                        val bannerText = when {
+                            isDone -> "도서관 반납일: $dueStr (완독)"
+                            days < 0 -> "도서관 반납일: $dueStr · 연체 +${-days}일"
+                            days == 0L -> "도서관 반납일: $dueStr · 오늘 반납"
+                            else -> "도서관 반납일: $dueStr · D-$days"
+                        }
+                        Surface(
+                            color = when {
+                                isDone -> MaterialTheme.colorScheme.surfaceVariant
+                                days <= 1 -> MaterialTheme.colorScheme.errorContainer
+                                else -> MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Event,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = when {
+                                        isDone -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        days <= 1 -> MaterialTheme.colorScheme.onErrorContainer
+                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    }
+                                )
+                                Text(
+                                    text = bannerText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        isDone -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        days <= 1 -> MaterialTheme.colorScheme.onErrorContainer
+                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -360,7 +423,7 @@ fun BookDetailScreen(
             if (state.notes.isEmpty()) {
                 item {
                     Text(
-                        text = "인상 깊은 구절을 촬영(OCR)하거나 메모로 남겨 보세요.",
+                        text = "인상 깊은 구절을 사진으로 촬영하거나 메모로 남겨 보세요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -488,11 +551,11 @@ fun BookDetailScreen(
     }
 
     if (showAddNoteDialog) {
-        AddNoteWithOcrDialog(
+        AddNotePhotoDialog(
             defaultPage = session?.currentPage?.takeIf { it > 0 }?.toString().orEmpty(),
             onDismiss = { showAddNoteDialog = false },
-            onSave = { pageNum, quote, memo ->
-                viewModel.addNote(pageNum, quote, memo)
+            onSave = { pageNum, quote, memo, photoBytes ->
+                viewModel.addNote(pageNum, quote, memo, photoBytes)
                 showAddNoteDialog = false
             }
         )
@@ -504,6 +567,13 @@ private fun NoteRowCard(
     note: BookNote,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
+    val photoFile = remember(note.photoLocalPath) {
+        note.photoLocalPath?.takeIf { it.isNotBlank() }?.let { File(context.filesDir, it) }
+            ?.takeIf { it.exists() }
+    }
+    var showFullPhoto by remember { mutableStateOf(false) }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -512,7 +582,7 @@ private fun NoteRowCard(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                 if (note.pageNumber != null) {
                     Text(
                         "p.${note.pageNumber}",
@@ -520,11 +590,25 @@ private fun NoteRowCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Text(
-                    "\"${note.quoteText}\"",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
+                if (photoFile != null) {
+                    AsyncImage(
+                        model = photoFile,
+                        contentDescription = "하이라이트 사진",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showFullPhoto = true }
+                    )
+                }
+                if (note.quoteText.isNotBlank()) {
+                    Text(
+                        "\"${note.quoteText}\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 if (!note.memoText.isNullOrBlank()) {
                     Text(
                         note.memoText,
@@ -538,23 +622,45 @@ private fun NoteRowCard(
             }
         }
     }
+
+    if (showFullPhoto && photoFile != null) {
+        Dialog(onDismissRequest = { showFullPhoto = false }) {
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
+                Box {
+                    AsyncImage(
+                        model = photoFile,
+                        contentDescription = "하이라이트 사진 확대",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp)
+                    )
+                    IconButton(
+                        onClick = { showFullPhoto = false },
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "닫기")
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun AddNoteWithOcrDialog(
+private fun AddNotePhotoDialog(
     defaultPage: String,
     onDismiss: () -> Unit,
-    onSave: (pageNumber: Int?, quoteText: String, memoText: String?) -> Unit
+    onSave: (pageNumber: Int?, quoteText: String, memoText: String?, photoBytes: ByteArray?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val ocrEngine = remember { MlKitKoreanCoverOcr() }
 
     var pageText by remember { mutableStateOf(defaultPage) }
     var quoteText by remember { mutableStateOf("") }
     var memoText by remember { mutableStateOf("") }
-    var isScanning by remember { mutableStateOf(false) }
-    var ocrHint by remember { mutableStateOf<String?>(null) }
+    var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var photoHint by remember { mutableStateOf<String?>(null) }
     var pendingCapture by remember { mutableStateOf<TempCaptureFile?>(null) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
@@ -566,20 +672,32 @@ private fun AddNoteWithOcrDialog(
             capture?.file?.delete()
             return@rememberLauncherForActivityResult
         }
-        isScanning = true
-        ocrHint = null
         scope.launch {
             val bytes = withContext(Dispatchers.IO) {
                 runCatching { capture.file.readBytes() }.getOrNull().also { capture.file.delete() }
             }
-            val blocks = if (bytes != null) ocrEngine.extractTextBlocks(bytes) else emptyList()
-            isScanning = false
-            if (blocks.isNotEmpty()) {
-                val joined = blocks.joinToString(" ")
-                quoteText = if (quoteText.isBlank()) joined else "$quoteText\n$joined"
-                ocrHint = "문장을 인식했습니다. 필요하면 다듬어 주세요."
+            if (bytes != null) {
+                photoBytes = bytes
+                photoHint = "사진이 첨부되었습니다. 문자 인식 없이 원본 이미지로 저장됩니다."
             } else {
-                ocrHint = "글자를 인식하지 못했습니다. 선명하게 다시 찍거나 직접 입력해 주세요."
+                photoHint = "사진을 불러오지 못했습니다."
+            }
+        }
+    }
+
+    val pickGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            }
+            if (bytes != null) {
+                photoBytes = bytes
+                photoHint = "갤러리 사진이 첨부되었습니다."
+            } else {
+                photoHint = "사진을 불러오지 못했습니다."
             }
         }
     }
@@ -593,14 +711,19 @@ private fun AddNoteWithOcrDialog(
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) launchCamera() else ocrHint = "카메라 권한이 거부되었습니다."
+        if (granted) launchCamera() else photoHint = "카메라 권한이 거부되었습니다."
     }
+
+    val canSave = photoBytes != null || quoteText.isNotBlank() || memoText.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("메모 / 문장 하이라이트 추가") },
+        title = { Text("하이라이트 사진 / 메모 추가") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = pageText,
                     onValueChange = { pageText = it.filter(Char::isDigit) },
@@ -609,34 +732,64 @@ private fun AddNoteWithOcrDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) launchCamera() else permLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("촬영")
+                    }
+                    OutlinedButton(
+                        onClick = { pickGalleryLauncher.launch("image/*") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("갤러리")
+                    }
+                }
+
+                photoBytes?.let { bytes ->
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        AsyncImage(
+                            model = bytes,
+                            contentDescription = "첨부 사진 미리보기",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(140.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        IconButton(
+                            onClick = { photoBytes = null; photoHint = null },
+                            modifier = Modifier.align(Alignment.TopEnd)
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = "사진 제거")
+                        }
+                    }
+                }
+
+                photoHint?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
                 OutlinedTextField(
                     value = quoteText,
                     onValueChange = { quoteText = it },
-                    label = { Text("인상 깊은 문장 / 메모 *") },
-                    trailingIcon = {
-                        if (isScanning) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) launchCamera() else permLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            ) {
-                                Icon(Icons.Outlined.PhotoCamera, contentDescription = "카메라로 문장 인식")
-                            }
-                        }
-                    },
-                    minLines = 3,
-                    maxLines = 6,
+                    label = { Text("문장 / 캡션 (선택)") },
+                    minLines = 2,
+                    maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
-                ocrHint?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 OutlinedTextField(
                     value = memoText,
                     onValueChange = { memoText = it },
@@ -649,8 +802,8 @@ private fun AddNoteWithOcrDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(pageText.toIntOrNull(), quoteText, memoText) },
-                enabled = quoteText.isNotBlank()
+                onClick = { onSave(pageText.toIntOrNull(), quoteText, memoText, photoBytes) },
+                enabled = canSave
             ) { Text("저장") }
         },
         dismissButton = {

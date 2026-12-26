@@ -47,7 +47,14 @@ data class BookNote(
     val pageNumber: Int? = null,
     val quoteText: String,
     val memoText: String? = null,
+    val photoLocalPath: String? = null,
     val createdAt: Long = 0L
+)
+
+data class DueDateAlarmSettings(
+    val enabled: Boolean = true,
+    val daysBefore: Int = 1,
+    val hour: Int = 12
 )
 
 object BookTagHelper {
