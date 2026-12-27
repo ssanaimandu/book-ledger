@@ -70,10 +70,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bookledger.domain.model.BookTagHelper
+import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.SessionStatus
 import java.time.Instant
 import java.time.ZoneOffset
 import com.bookledger.ui.components.BookCoverImage
+import com.bookledger.ui.components.ExpressiveMorphingChip
 import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.PhotoEditorDialog
 import com.bookledger.ui.components.TempCaptureFile
@@ -396,7 +398,42 @@ fun BookEditorScreen(
             var customTagInput by remember { mutableStateOf("") }
             var showDueDatePicker by remember { mutableStateOf(false) }
 
-            Text("태그 / 책장", style = MaterialTheme.typography.titleSmall)
+            Text("소장 형태", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OwnershipType.entries.forEach { ownership ->
+                    ExpressiveMorphingChip(
+                        selected = state.ownershipType == ownership,
+                        label = ownership.displayName,
+                        onClick = { viewModel.onFieldChange { it.copy(ownershipType = ownership) } }
+                    )
+                }
+            }
+            if (state.ownershipType == OwnershipType.LENT_OUT) {
+                OutlinedTextField(
+                    value = state.lentTo,
+                    onValueChange = { v -> viewModel.onFieldChange { it.copy(lentTo = v.take(40)) } },
+                    label = { Text("대여자 메모 (선택)") },
+                    placeholder = { Text("예: 철수에게 빌려줌") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            OutlinedTextField(
+                value = state.shelfName,
+                onValueChange = { v -> viewModel.onFieldChange { it.copy(shelfName = v.take(30)) } },
+                label = { Text("커스텀 책장 / 컬렉션 (선택)") },
+                placeholder = { Text("예: 인생책, 올해 필독서") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("태그", style = MaterialTheme.typography.titleSmall)
             val displayTags = (BookTagHelper.PRESET_TAGS + state.tags).distinct()
             Row(
                 modifier = Modifier

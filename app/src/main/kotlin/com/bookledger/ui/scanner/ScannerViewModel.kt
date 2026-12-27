@@ -280,8 +280,13 @@ class ScannerViewModel(
                 resetToScanning()
             }
         } else {
-            pendingBookPrefill.value = metadata
             viewModelScope.launch {
+                val duplicate = bookRepository.findDuplicateByTitleAndAuthor(metadata.title, metadata.author)
+                if (duplicate != null) {
+                    _uiState.update { it.copy(scanState = ScanState.Duplicate(duplicate)) }
+                    return@launch
+                }
+                pendingBookPrefill.value = metadata
                 _effects.send(ScannerUiEffect.NavigateToEditor(null))
                 resetToScanning()
             }

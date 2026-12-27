@@ -14,6 +14,7 @@ import com.bookledger.domain.model.BookLink
 import com.bookledger.domain.model.BookMetadata
 import com.bookledger.domain.model.BookSource
 import com.bookledger.domain.model.BookTagHelper
+import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.SessionStatus
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,9 @@ data class BookEditorUiState(
     val clearCoverLocalPath: Boolean = false,
     val tags: List<String> = emptyList(),
     val dueDate: String = "",
+    val ownershipType: OwnershipType = OwnershipType.OWNED_PAPER,
+    val lentTo: String = "",
+    val shelfName: String = "",
     val source: BookSource = BookSource.MANUAL,
     val initialStatus: SessionStatus = SessionStatus.READING,
     val links: List<EditableLinkItem> = emptyList(),
@@ -200,6 +204,9 @@ class BookEditorViewModel(
                     coverLocalPath = book.coverLocalPath,
                     tags = book.tags,
                     dueDate = book.dueDate.orEmpty(),
+                    ownershipType = book.ownershipType,
+                    lentTo = book.lentTo.orEmpty(),
+                    shelfName = book.shelfName.orEmpty(),
                     source = book.source,
                     links = links.map { link ->
                         EditableLinkItem(
@@ -368,17 +375,24 @@ class BookEditorViewModel(
                         clearCoverLocalPath = state.clearCoverLocalPath,
                         tags = state.tags,
                         dueDate = state.dueDate.ifBlank { null },
-                        updateDueDate = true
+                        updateDueDate = true,
+                        ownershipType = state.ownershipType,
+                        lentTo = state.lentTo.ifBlank { null },
+                        updateLentTo = true,
+                        shelfName = state.shelfName.ifBlank { null },
+                        updateShelfName = true
                     )
                     editingBookId
                 } else {
-                    if (normalizedIsbn != null) {
-                        val dup = bookRepository.findDuplicateByIsbn13(normalizedIsbn)
-                        if (dup != null) {
-                            _uiState.update { it.copy(isSaving = false) }
-                            _effects.send(BookEditorUiEffect.DuplicateFound(dup.book.id, dup.book.title))
-                            return@launch
-                        }
+                    val dup = if (normalizedIsbn != null) {
+                        bookRepository.findDuplicateByIsbn13(normalizedIsbn)
+                    } else {
+                        bookRepository.findDuplicateByTitleAndAuthor(state.title, state.author)
+                    }
+                    if (dup != null) {
+                        _uiState.update { it.copy(isSaving = false) }
+                        _effects.send(BookEditorUiEffect.DuplicateFound(dup.book.id, dup.book.title))
+                        return@launch
                     }
                     val cutoff = userPreferences.getDayCutoffHour()
                     val finishedDate = if (state.initialStatus == SessionStatus.DONE) {
@@ -402,7 +416,10 @@ class BookEditorViewModel(
                         finishedDate = finishedDate,
                         customCoverBytes = state.customCoverBytes,
                         tags = state.tags,
-                        dueDate = state.dueDate.ifBlank { null }
+                        dueDate = state.dueDate.ifBlank { null },
+                        ownershipType = state.ownershipType,
+                        lentTo = state.lentTo.ifBlank { null },
+                        shelfName = state.shelfName.ifBlank { null }
                     )
                 }
             }.fold(

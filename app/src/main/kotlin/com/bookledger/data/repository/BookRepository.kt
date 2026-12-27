@@ -21,6 +21,7 @@ import com.bookledger.domain.model.BookSource
 import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.LibraryBookItem
+import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.ReadingSession
 import com.bookledger.domain.model.SessionStatus
@@ -153,6 +154,16 @@ class BookRepository(
 
     suspend fun findDuplicateByIsbn13(isbn13: String): DuplicateBookInfo? {
         val book = database.bookDao().findByIsbn13(isbn13) ?: return null
+        return buildDuplicateInfo(book)
+    }
+
+    suspend fun findDuplicateByTitleAndAuthor(title: String, author: String): DuplicateBookInfo? {
+        if (title.isBlank() || author.isBlank()) return null
+        val book = database.bookDao().findByTitleAndAuthor(title, author) ?: return null
+        return buildDuplicateInfo(book)
+    }
+
+    private suspend fun buildDuplicateInfo(book: BookEntity): DuplicateBookInfo? {
         val latest = database.readingSessionDao().findByBookId(book.id).maxByOrNull { it.sessionNumber }
             ?: return null
         val links = database.bookLinkDao().findByBookId(book.id)
@@ -182,7 +193,10 @@ class BookRepository(
         finishedDate: String? = null,
         customCoverBytes: ByteArray? = null,
         tags: List<String> = emptyList(),
-        dueDate: String? = null
+        dueDate: String? = null,
+        ownershipType: OwnershipType = OwnershipType.OWNED_PAPER,
+        lentTo: String? = null,
+        shelfName: String? = null
     ): Long {
         val now = nowMillis()
         val bookUuid = UUID.randomUUID().toString()
@@ -207,6 +221,9 @@ class BookRepository(
                     coverLocalPath = null,
                     tags = BookTagHelper.encode(tags),
                     dueDate = dueDate?.trim()?.takeIf { it.isNotEmpty() },
+                    ownershipType = ownershipType.name,
+                    lentTo = if (ownershipType == OwnershipType.LENT_OUT) lentTo?.trim()?.takeIf { it.isNotEmpty() } else null,
+                    shelfName = shelfName?.trim()?.takeIf { it.isNotEmpty() },
                     source = source.name,
                     createdAt = now,
                     updatedAt = now
@@ -279,7 +296,12 @@ class BookRepository(
         clearCoverLocalPath: Boolean = false,
         tags: List<String>? = null,
         dueDate: String? = null,
-        updateDueDate: Boolean = false
+        updateDueDate: Boolean = false,
+        ownershipType: OwnershipType? = null,
+        lentTo: String? = null,
+        updateLentTo: Boolean = false,
+        shelfName: String? = null,
+        updateShelfName: Boolean = false
     ) {
         val now = nowMillis()
         val normalizedCoverUrl = coverUrl?.takeIf { it.isNotBlank() }?.let(UrlValidator::normalizeToHttps)
@@ -313,6 +335,14 @@ class BookRepository(
                     coverLocalPath = nextLocalPath,
                     tags = if (tags != null) BookTagHelper.encode(tags) else existing.tags,
                     dueDate = if (updateDueDate) dueDate?.trim()?.takeIf { it.isNotEmpty() } else existing.dueDate,
+                    ownershipType = ownershipType?.name ?: existing.ownershipType,
+                    lentTo = if (updateLentTo) {
+                        val effectiveType = ownershipType ?: OwnershipType.fromName(existing.ownershipType)
+                        if (effectiveType == OwnershipType.LENT_OUT) lentTo?.trim()?.takeIf { it.isNotEmpty() } else null
+                    } else {
+                        existing.lentTo
+                    },
+                    shelfName = if (updateShelfName) shelfName?.trim()?.takeIf { it.isNotEmpty() } else existing.shelfName,
                     updatedAt = now
                 )
             )
@@ -365,6 +395,97 @@ class BookRepository(
         if (localPath != null) {
             coverImageManager?.deleteCover(localPath)
         }
+    }
+
+    suspend fun bulkAddTag(bookIds: Set<Long>, rawTag: String): Int {
+        val cleanTag = BookTagHelper.normalizeTag(rawTag)
+        if (cleanTag.isEmpty() || bookIds.isEmpty()) return 0
+        val now = nowMillis()
+        var updatedCount = 0
+        database.withTransaction {
+            bookIds.forEach { id ->
+                val entity = database.bookDao().findById(id) ?: return@forEach
+                val currentTags = BookTagHelper.decode(entity.tags)
+                if (cleanTag !in currentTags) {
+                    database.bookDao().update(
+                        entity.copy(
+                            tags = BookTagHelper.encode(currentTags + cleanTag),
+                            updatedAt = now
+                        )
+                    )
+                    updatedCount++
+                }
+            }
+        }
+        return updatedCount
+    }
+
+    suspend fun bulkSetShelfName(bookIds: Set<Long>, shelfName: String?): Int {
+        if (bookIds.isEmpty()) return 0
+        val cleanShelf = shelfName?.trim()?.takeIf { it.isNotEmpty() }
+        val now = nowMillis()
+        var updatedCount = 0
+        database.withTransaction {
+            bookIds.forEach { id ->
+                val entity = database.bookDao().findById(id) ?: return@forEach
+                database.bookDao().update(entity.copy(shelfName = cleanShelf, updatedAt = now))
+                updatedCount++
+            }
+        }
+        return updatedCount
+    }
+
+    suspend fun bulkSetOwnershipType(bookIds: Set<Long>, ownershipType: OwnershipType): Int {
+        if (bookIds.isEmpty()) return 0
+        val now = nowMillis()
+        var updatedCount = 0
+        database.withTransaction {
+            bookIds.forEach { id ->
+                val entity = database.bookDao().findById(id) ?: return@forEach
+                val nextLentTo = if (ownershipType == OwnershipType.LENT_OUT) entity.lentTo else null
+                database.bookDao().update(
+                    entity.copy(
+                        ownershipType = ownershipType.name,
+                        lentTo = nextLentTo,
+                        updatedAt = now
+                    )
+                )
+                updatedCount++
+            }
+        }
+        return updatedCount
+    }
+
+    suspend fun bulkChangeStatus(
+        bookIds: Set<Long>,
+        targetStatus: SessionStatus,
+        date: String
+    ): Int {
+        if (bookIds.isEmpty()) return 0
+        var updatedCount = 0
+        bookIds.forEach { id ->
+            val latest = database.readingSessionDao().findByBookId(id).maxByOrNull { it.sessionNumber }
+                ?: return@forEach
+            val res = changeSessionStatus(latest.id, targetStatus, date)
+            if (res.isSuccess) updatedCount++
+        }
+        return updatedCount
+    }
+
+    suspend fun bulkDeleteBooks(bookIds: Set<Long>): Int {
+        if (bookIds.isEmpty()) return 0
+        val coverPaths = mutableListOf<String>()
+        var deleted = 0
+        database.withTransaction {
+            bookIds.forEach { id ->
+                val existing = database.bookDao().findById(id) ?: return@forEach
+                existing.coverLocalPath?.let(coverPaths::add)
+                database.bookDao().deleteById(id)
+                deleted++
+            }
+        }
+        coverPaths.forEach { coverImageManager?.deleteCover(it) }
+        return deleted
     }
 
     suspend fun startNewSession(bookId: Long): Result<Long> = runCatching {

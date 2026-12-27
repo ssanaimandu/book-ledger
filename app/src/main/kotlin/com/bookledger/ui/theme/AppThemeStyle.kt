@@ -17,6 +17,12 @@ enum class AppThemeStyle(
     val isDark: Boolean,
     val previewColors: List<Color>
 ) {
+    DYNAMIC_EXPRESSIVE(
+        code = "M3E",
+        displayName = "다이나믹 익스프레시브",
+        isDark = false,
+        previewColors = listOf(Color(0xFFF3F8F6), Color(0xFF006A60), Color(0xFFB34B2E))
+    ),
     EDITORIAL_BOOKSTORE(
         code = "AD1",
         displayName = "에디토리얼 서점",
@@ -73,7 +79,65 @@ enum class AppThemeStyle(
     }
 }
 
+internal fun expressiveFallbackLightColorScheme(): ColorScheme = lightColorScheme(
+    primary = Color(0xFF006A60),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFA6F2E4),
+    onPrimaryContainer = Color(0xFF00201C),
+    secondary = Color(0xFF4A635F),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFCCE8E2),
+    onSecondaryContainer = Color(0xFF05201C),
+    tertiary = Color(0xFFB34B2E),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFDBD0),
+    onTertiaryContainer = Color(0xFF3A0B00),
+    background = Color(0xFFF4FAF8),
+    onBackground = Color(0xFF161D1C),
+    surface = Color(0xFFF4FAF8),
+    onSurface = Color(0xFF161D1C),
+    surfaceVariant = Color(0xFFDAE5E2),
+    onSurfaceVariant = Color(0xFF3F4947),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFEEF5F3),
+    surfaceContainer = Color(0xFFE8EFED),
+    surfaceContainerHigh = Color(0xFFE3EAE7),
+    surfaceContainerHighest = Color(0xFFDDE4E2),
+    outline = Color(0xFF6F7977),
+    outlineVariant = Color(0xFFBEC9C6)
+)
+
+internal fun expressiveFallbackDarkColorScheme(): ColorScheme = darkColorScheme(
+    primary = Color(0xFF8AD6C8),
+    onPrimary = Color(0xFF003731),
+    primaryContainer = Color(0xFF005048),
+    onPrimaryContainer = Color(0xFFA6F2E4),
+    secondary = Color(0xFFB1CCC6),
+    onSecondary = Color(0xFF1C3531),
+    secondaryContainer = Color(0xFF334B47),
+    onSecondaryContainer = Color(0xFFCCE8E2),
+    tertiary = Color(0xFFFFB59D),
+    onTertiary = Color(0xFF5D1905),
+    tertiaryContainer = Color(0xFF8B331B),
+    onTertiaryContainer = Color(0xFFFFDBD0),
+    background = Color(0xFF0E1513),
+    onBackground = Color(0xFFDDE4E2),
+    surface = Color(0xFF0E1513),
+    onSurface = Color(0xFFDDE4E2),
+    surfaceVariant = Color(0xFF3F4947),
+    onSurfaceVariant = Color(0xFFBEC9C6),
+    surfaceContainerLowest = Color(0xFF090F0E),
+    surfaceContainerLow = Color(0xFF161D1C),
+    surfaceContainer = Color(0xFF1A2120),
+    surfaceContainerHigh = Color(0xFF252B2A),
+    surfaceContainerHighest = Color(0xFF303635),
+    outline = Color(0xFF899390),
+    outlineVariant = Color(0xFF3F4947)
+)
+
 internal fun AppThemeStyle.toColorScheme(): ColorScheme = when (this) {
+    AppThemeStyle.DYNAMIC_EXPRESSIVE -> expressiveFallbackLightColorScheme()
+
     AppThemeStyle.EDITORIAL_BOOKSTORE -> lightColorScheme(
         primary = Color(0xFFC85A32),
         onPrimary = Color.White,
@@ -83,12 +147,17 @@ internal fun AppThemeStyle.toColorScheme(): ColorScheme = when (this) {
         onSecondary = Color.White,
         secondaryContainer = Color(0xFFF1E8DA),
         onSecondaryContainer = Color(0xFF3A2A1C),
+        tertiary = Color(0xFF2F6B5D),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFD2EBE3),
+        onTertiaryContainer = Color(0xFF0E332B),
         background = Color(0xFFFAF6F0),
         onBackground = Color(0xFF26201B),
         surface = Color(0xFFFAF6F0),
         onSurface = Color(0xFF26201B),
         surfaceVariant = Color(0xFFF0E8DC),
         onSurfaceVariant = Color(0xFF6B5D4E),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
         surfaceContainerLow = Color(0xFFFFFEFB),
         surfaceContainer = Color(0xFFFFFCF7),
         surfaceContainerHigh = Color(0xFFF4EDE2),
@@ -276,29 +345,19 @@ internal fun AppThemeStyle.toTypography(): Typography {
 }
 
 internal fun AppThemeStyle.toShapes(): Shapes = when (this) {
+    AppThemeStyle.DYNAMIC_EXPRESSIVE -> ExpressiveShapes
+
     AppThemeStyle.SWISS_GRID -> Shapes(
-        small = RoundedCornerShape(0.dp),
-        medium = RoundedCornerShape(0.dp),
-        large = RoundedCornerShape(2.dp)
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(12.dp)
     )
 
     AppThemeStyle.KYOTO_PAPER -> Shapes(
-        small = RoundedCornerShape(4.dp),
-        medium = RoundedCornerShape(8.dp),
-        large = RoundedCornerShape(10.dp)
-    )
-
-    AppThemeStyle.TACTILE_BENTO,
-    AppThemeStyle.PASTEL_CLAY,
-    AppThemeStyle.MODERN_INDIGO -> Shapes(
-        small = RoundedCornerShape(10.dp),
-        medium = RoundedCornerShape(18.dp),
-        large = RoundedCornerShape(24.dp)
-    )
-
-    else -> Shapes(
         small = RoundedCornerShape(8.dp),
         medium = RoundedCornerShape(14.dp),
         large = RoundedCornerShape(18.dp)
     )
+
+    else -> ExpressiveShapes
 }

@@ -9,6 +9,8 @@ import com.bookledger.domain.logic.LogicalDateProvider
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.LibraryBookItem
 import com.bookledger.domain.model.LibrarySortOption
+import com.bookledger.domain.model.LibraryViewMode
+import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.SessionStatus
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +25,16 @@ import java.time.LocalDate
 data class HomeUiState(
     val books: List<LibraryBookItem> = emptyList(),
     val selectedStatus: SessionStatus? = null,
+    val selectedOwnership: OwnershipType? = null,
+    val availableShelves: List<String> = emptyList(),
+    val selectedShelf: String? = null,
     val availableTags: List<String> = emptyList(),
     val selectedTag: String? = null,
     val searchQuery: String = "",
     val sortOption: LibrarySortOption = LibrarySortOption.RECENT_LOG,
+    val viewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val isSelectionMode: Boolean = false,
+    val selectedBookIds: Set<Long> = emptySet(),
     val logicalToday: LocalDate = LocalDate.now(),
     val quickLogTarget: LibraryBookItem? = null,
     val quickLogError: String? = null,
@@ -39,16 +47,29 @@ sealed interface HomeUiEffect {
     data class PromptUpdateTotalPages(val bookId: Long, val suggestedTotalPages: Int) : HomeUiEffect
 }
 
+private data class HomeFilterState(
+    val status: SessionStatus? = null,
+    val ownership: OwnershipType? = null,
+    val shelf: String? = null,
+    val tag: String? = null,
+    val query: String = "",
+    val sort: LibrarySortOption = LibrarySortOption.RECENT_LOG
+)
+
+private data class HomeSelectionState(
+    val isSelectionMode: Boolean = false,
+    val selectedBookIds: Set<Long> = emptySet()
+)
+
 class HomeViewModel(
     private val bookRepository: BookRepository,
     private val userPreferences: UserPreferencesRepository,
-    private val logicalDateProvider: LogicalDateProvider
+    private val logicalDateProvider: LogicalDateProvider,
+    private val onShelfChanged: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
-    private val selectedStatus = MutableStateFlow<SessionStatus?>(null)
-    private val selectedTag = MutableStateFlow<String?>(null)
-    private val searchQuery = MutableStateFlow("")
-    private val sortOption = MutableStateFlow(LibrarySortOption.RECENT_LOG)
+    private val filterState = MutableStateFlow(HomeFilterState())
+    private val selectionState = MutableStateFlow(HomeSelectionState())
     private val quickLogTarget = MutableStateFlow<LibraryBookItem?>(null)
     private val quickLogError = MutableStateFlow<String?>(null)
 
@@ -57,39 +78,43 @@ class HomeViewModel(
 
     val uiState: StateFlow<HomeUiState> = combine(
         bookRepository.observeLibraryItems(),
-        selectedStatus,
-        selectedTag,
-        searchQuery,
-        sortOption,
+        filterState,
+        userPreferences.libraryViewMode,
+        selectionState,
         userPreferences.dayCutoffHour,
         quickLogTarget,
         quickLogError
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val allItems = values[0] as List<LibraryBookItem>
-        val status = values[1] as SessionStatus?
-        val tag = values[2] as String?
-        val query = values[3] as String
-        val sort = values[4] as LibrarySortOption
-        val cutoff = values[5] as Int
-        val target = values[6] as LibraryBookItem?
-        val logErr = values[7] as String?
+        val filters = values[1] as HomeFilterState
+        val viewMode = values[2] as LibraryViewMode
+        val selection = values[3] as HomeSelectionState
+        val cutoff = values[4] as Int
+        val target = values[5] as LibraryBookItem?
+        val logErr = values[6] as String?
 
         val availableTags = allItems.flatMap { it.book.tags }.distinct().sorted()
-        val effectiveTag = tag?.takeIf { it in availableTags }
+        val effectiveTag = filters.tag?.takeIf { it in availableTags }
+        val availableShelves = allItems.mapNotNull { it.book.shelfName?.takeIf { s -> s.isNotBlank() } }.distinct().sorted()
+        val effectiveShelf = filters.shelf?.takeIf { it in availableShelves }
 
         val filtered = allItems
-            .filter { status == null || it.latestSession.status == status }
+            .filter { filters.status == null || it.latestSession.status == filters.status }
+            .filter { filters.ownership == null || it.book.ownershipType == filters.ownership }
+            .filter { effectiveShelf == null || it.book.shelfName == effectiveShelf }
             .filter { effectiveTag == null || effectiveTag in it.book.tags }
             .filter { item ->
-                val q = query.trim()
+                val q = filters.query.trim()
                 q.isEmpty() ||
                     item.book.title.contains(q, ignoreCase = true) ||
                     item.book.author.contains(q, ignoreCase = true) ||
-                    item.book.tags.any { it.contains(q, ignoreCase = true) }
+                    item.book.tags.any { it.contains(q, ignoreCase = true) } ||
+                    (item.book.shelfName?.contains(q, ignoreCase = true) == true) ||
+                    (item.book.lentTo?.contains(q, ignoreCase = true) == true)
             }
 
-        val sorted = when (sort) {
+        val sorted = when (filters.sort) {
             LibrarySortOption.RECENT_LOG -> filtered.sortedWith(
                 compareByDescending<LibraryBookItem> { it.lastReadDate ?: "" }
                     .thenByDescending { it.book.updatedAt }
@@ -105,13 +130,22 @@ class HomeViewModel(
             }
         }
 
+        val visibleIds = sorted.map { it.book.id }.toSet()
+        val sanitizedSelection = selection.selectedBookIds.intersect(visibleIds)
+
         HomeUiState(
             books = sorted,
-            selectedStatus = status,
+            selectedStatus = filters.status,
+            selectedOwnership = filters.ownership,
+            availableShelves = availableShelves,
+            selectedShelf = effectiveShelf,
             availableTags = availableTags,
             selectedTag = effectiveTag,
-            searchQuery = query,
-            sortOption = sort,
+            searchQuery = filters.query,
+            sortOption = filters.sort,
+            viewMode = viewMode,
+            isSelectionMode = selection.isSelectionMode,
+            selectedBookIds = sanitizedSelection,
             logicalToday = logicalDateProvider.currentLogicalDate(cutoff),
             quickLogTarget = target,
             quickLogError = logErr,
@@ -124,19 +158,131 @@ class HomeViewModel(
     )
 
     fun onStatusFilterChange(status: SessionStatus?) {
-        selectedStatus.value = status
+        filterState.value = filterState.value.copy(status = status)
+    }
+
+    fun onOwnershipFilterChange(ownership: OwnershipType?) {
+        val current = filterState.value.ownership
+        filterState.value = filterState.value.copy(ownership = if (current == ownership) null else ownership)
+    }
+
+    fun onShelfFilterChange(shelf: String?) {
+        val current = filterState.value.shelf
+        filterState.value = filterState.value.copy(shelf = if (current == shelf) null else shelf)
     }
 
     fun onTagFilterChange(tag: String?) {
-        selectedTag.value = if (selectedTag.value == tag) null else tag
+        val current = filterState.value.tag
+        filterState.value = filterState.value.copy(tag = if (current == tag) null else tag)
     }
 
     fun onSearchQueryChange(query: String) {
-        searchQuery.value = query
+        filterState.value = filterState.value.copy(query = query)
     }
 
     fun onSortOptionChange(option: LibrarySortOption) {
-        sortOption.value = option
+        filterState.value = filterState.value.copy(sort = option)
+    }
+
+    fun toggleViewMode() {
+        val next = if (uiState.value.viewMode == LibraryViewMode.LIST) {
+            LibraryViewMode.GRID
+        } else {
+            LibraryViewMode.LIST
+        }
+        viewModelScope.launch {
+            userPreferences.setLibraryViewMode(next)
+        }
+    }
+
+    fun enterSelectionMode(initialBookId: Long? = null) {
+        selectionState.value = HomeSelectionState(
+            isSelectionMode = true,
+            selectedBookIds = initialBookId?.let(::setOf) ?: emptySet()
+        )
+    }
+
+    fun toggleBookSelection(bookId: Long) {
+        val current = selectionState.value
+        val nextIds = if (bookId in current.selectedBookIds) {
+            current.selectedBookIds - bookId
+        } else {
+            current.selectedBookIds + bookId
+        }
+        selectionState.value = current.copy(
+            isSelectionMode = true,
+            selectedBookIds = nextIds
+        )
+    }
+
+    fun selectAllVisible() {
+        val allVisible = uiState.value.books.map { it.book.id }.toSet()
+        val current = selectionState.value.selectedBookIds
+        val next = if (current.size == allVisible.size && allVisible.isNotEmpty()) emptySet() else allVisible
+        selectionState.value = HomeSelectionState(isSelectionMode = true, selectedBookIds = next)
+    }
+
+    fun exitSelectionMode() {
+        selectionState.value = HomeSelectionState()
+    }
+
+    fun bulkAddTag(tag: String) {
+        val ids = uiState.value.selectedBookIds
+        if (ids.isEmpty() || tag.isBlank()) return
+        viewModelScope.launch {
+            val count = bookRepository.bulkAddTag(ids, tag)
+            exitSelectionMode()
+            _effects.send(HomeUiEffect.ShowSnackbar("선택한 도서 ${count}권에 '#${tag.trim().removePrefix("#")}' 태그를 추가했습니다."))
+        }
+    }
+
+    fun bulkSetShelfName(shelfName: String?) {
+        val ids = uiState.value.selectedBookIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = bookRepository.bulkSetShelfName(ids, shelfName)
+            exitSelectionMode()
+            val label = shelfName?.trim()?.takeIf { it.isNotEmpty() }
+            val msg = if (label != null) {
+                "도서 ${count}권을 '$label' 책장으로 이동했습니다."
+            } else {
+                "도서 ${count}권의 책장 지정을 해제했습니다."
+            }
+            _effects.send(HomeUiEffect.ShowSnackbar(msg))
+        }
+    }
+
+    fun bulkSetOwnershipType(ownershipType: OwnershipType) {
+        val ids = uiState.value.selectedBookIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = bookRepository.bulkSetOwnershipType(ids, ownershipType)
+            exitSelectionMode()
+            _effects.send(HomeUiEffect.ShowSnackbar("도서 ${count}권의 소장 형태를 '${ownershipType.displayName}'(으)로 변경했습니다."))
+        }
+    }
+
+    fun bulkChangeStatus(status: SessionStatus) {
+        val ids = uiState.value.selectedBookIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val cutoff = userPreferences.getDayCutoffHour()
+            val today = logicalDateProvider.currentLogicalDate(cutoff).toString()
+            val count = bookRepository.bulkChangeStatus(ids, status, today)
+            exitSelectionMode()
+            _effects.send(HomeUiEffect.ShowSnackbar("도서 ${count}권의 독서 상태를 변경했습니다."))
+        }
+    }
+
+    fun bulkDeleteSelected() {
+        val ids = uiState.value.selectedBookIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = bookRepository.bulkDeleteBooks(ids)
+            exitSelectionMode()
+            onShelfChanged?.let { sync -> launch { sync() } }
+            _effects.send(HomeUiEffect.ShowSnackbar("선택한 도서 ${count}권을 삭제했습니다."))
+        }
     }
 
     fun openQuickLog(item: LibraryBookItem) {

@@ -19,7 +19,8 @@ class BookLedgerViewModelFactory(
         modelClass.isAssignableFrom(HomeViewModel::class.java) -> HomeViewModel(
             bookRepository = container.bookRepository,
             userPreferences = container.userPreferences,
-            logicalDateProvider = container.logicalDateProvider
+            logicalDateProvider = container.logicalDateProvider,
+            onShelfChanged = { container.syncFamilyShelfSafely() }
         ) as T
 
         modelClass.isAssignableFrom(ScannerViewModel::class.java) -> ScannerViewModel(
@@ -98,6 +99,7 @@ class BookLedgerViewModelFactory(
             homeServerBackupSyncManager = container.homeServerBackupSyncManager,
             bookRepository = container.bookRepository,
             dueDateAlarmScheduler = container.dueDateAlarmScheduler,
+            appUpdateChecker = container.appUpdateChecker,
             onShelfChanged = { container.syncFamilyShelfSafely() }
         ) as T
 

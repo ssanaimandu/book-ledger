@@ -1,7 +1,11 @@
 package com.bookledger.ui.settings
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,12 +31,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -74,11 +82,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bookledger.data.backup.BackupDestination
 import com.bookledger.data.backup.EncryptedBackupArchive
 import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
+import com.bookledger.data.remote.update.AppUpdateInfo
 import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.DueDateAlarmSettings
 import com.bookledger.domain.model.HomeServerConfig
+import com.bookledger.ui.components.ExpressiveSurfaceCard
 import com.bookledger.ui.theme.AppThemeStyle
 import java.time.Instant
 import java.time.ZoneId
@@ -91,11 +102,98 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var activeOpenDestination by remember { mutableStateOf(BackupDestination.LOCAL) }
+
+    val createBackupDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            val pending = viewModel.consumePendingBackupExport() ?: return@rememberLauncherForActivityResult
+            coroutineScope.launch {
+                BackupDocumentHelper.writeBytesToUri(context, uri, pending.pkg.bytes).fold(
+                    onSuccess = {
+                        val savedName = BackupDocumentHelper.resolveDisplayName(context, uri)
+                        viewModel.onBackupDocumentExportSuccess(
+                            destination = pending.destination,
+                            filename = savedName,
+                            bookCount = pending.pkg.bookCount
+                        )
+                    },
+                    onFailure = { error ->
+                        viewModel.onBackupDocumentExportFailure(
+                            destination = pending.destination,
+                            message = error.message ?: "파일 저장 중 오류가 발생했습니다."
+                        )
+                    }
+                )
+            }
+        } else {
+            viewModel.onBackupDocumentExportCancelled()
+        }
+    }
+
+    val openBackupDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            val destination = activeOpenDestination
+            coroutineScope.launch {
+                BackupDocumentHelper.readBytesFromUri(context, uri).fold(
+                    onSuccess = { bytes ->
+                        val filename = BackupDocumentHelper.resolveDisplayName(context, uri)
+                        viewModel.onRestoreDocumentLoaded(
+                            destination = destination,
+                            filename = filename,
+                            bytes = bytes
+                        )
+                    },
+                    onFailure = { error ->
+                        viewModel.onRestoreDocumentLoadFailure(
+                            destination = destination,
+                            message = error.message ?: "파일을 읽을 수 없습니다."
+                        )
+                    }
+                )
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 is SettingsUiEffect.ShowSnackbar -> snackbarHostState.showSnackbar(effect.message)
+                is SettingsUiEffect.LaunchCreateBackupDocument -> {
+                    try {
+                        createBackupDocLauncher.launch(
+                            BackupDocumentHelper.createBackupDocumentIntent(
+                                destination = effect.destination,
+                                suggestedFilename = effect.suggestedFilename
+                            )
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.onBackupDocumentExportFailure(
+                            destination = effect.destination,
+                            message = "파일 저장 앱을 찾을 수 없습니다."
+                        )
+                    }
+                }
+                is SettingsUiEffect.LaunchOpenBackupDocument -> {
+                    activeOpenDestination = effect.destination
+                    try {
+                        openBackupDocLauncher.launch(
+                            BackupDocumentHelper.openBackupDocumentIntent(effect.destination)
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.onRestoreDocumentLoadFailure(
+                            destination = effect.destination,
+                            message = "파일 선택 앱을 찾을 수 없습니다."
+                        )
+                    }
+                }
             }
         }
     }
@@ -116,8 +214,8 @@ fun SettingsScreen(
                 onTestConnection = viewModel::testHomeServerConnection,
                 onGoogleSignIn = viewModel::signInWithGoogleIdToken,
                 onGoogleSignInError = viewModel::onGoogleSignInError,
-                onBackupNow = viewModel::requestHomeServerBackupDialog,
-                onRequestRestore = viewModel::requestHomeServerRestoreDialog
+                onBackupNow = viewModel::requestBackupDestinationPicker,
+                onRequestRestore = viewModel::requestRestoreDestinationPicker
             )
         }
 
@@ -146,27 +244,22 @@ fun SettingsScreen(
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("하루 마감 시각 (새벽 독서 기준)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "예: 3시로 설정하면 새벽 01:20 기록의 기본 독서일이 전날로 제안됩니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val hours = (0..4).toList()
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        hours.forEachIndexed { index, hour ->
-                            SegmentedButton(
-                                selected = state.dayCutoffHour == hour,
-                                onClick = { viewModel.setDayCutoffHour(hour) },
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = hours.size)
-                            ) {
-                                Text("${hour}시")
-                            }
+            ExpressiveSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Text("하루 마감 시각 (새벽 독서 기준)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "예: 3시로 설정하면 새벽 01:20 기록의 기본 독서일이 전날로 제안됩니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val hours = (0..4).toList()
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    hours.forEachIndexed { index, hour ->
+                        SegmentedButton(
+                            selected = state.dayCutoffHour == hour,
+                            onClick = { viewModel.setDayCutoffHour(hour) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = hours.size)
+                        ) {
+                            Text("${hour}시")
                         }
                     }
                 }
@@ -174,23 +267,48 @@ fun SettingsScreen(
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            ExpressiveSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Text("앱 정보 및 업데이트", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("현재 버전: v${state.appVersion}", style = MaterialTheme.typography.bodySmall)
+                Text("DB 스키마 버전: v${state.dbSchemaVersion}", style = MaterialTheme.typography.bodySmall)
+                state.appUpdateMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                OutlinedButton(
+                    onClick = viewModel::checkForAppUpdate,
+                    enabled = !state.isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("앱 정보", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("버전: ${state.appVersion}", style = MaterialTheme.typography.bodySmall)
-                    Text("DB 스키마 버전: v${state.dbSchemaVersion}", style = MaterialTheme.typography.bodySmall)
+                    if (state.isCheckingUpdate) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("새 버전 확인 (GitHub Releases)")
                 }
             }
         }
     }
 
+    state.backupDestinationPickerAction?.let { action ->
+        BackupDestinationPickerDialog(
+            action = action,
+            destinations = state.availableBackupDestinations,
+            onDismiss = viewModel::dismissBackupDestinationPicker,
+            onSelect = viewModel::selectBackupDestination
+        )
+    }
+
     if (state.showHomeServerBackupDialog) {
         EncryptedBackupPassphraseDialog(
+            destination = state.activeBackupDestination,
             onDismiss = viewModel::dismissHomeServerBackupDialog,
-            onConfirm = viewModel::confirmHomeServerBackup
+            onConfirm = viewModel::confirmEncryptedBackup
         )
     }
 
@@ -205,6 +323,14 @@ fun SettingsScreen(
         )
     }
 
+    state.pendingDocumentRestore?.let { pending ->
+        DocumentRestorePassphraseDialog(
+            pending = pending,
+            onDismiss = viewModel::dismissDocumentRestoreDialog,
+            onConfirm = viewModel::confirmDocumentRestore
+        )
+    }
+
     state.pendingGoogleRegistration?.let { pending ->
         GoogleRegistrationRequestDialog(
             pending = pending,
@@ -213,6 +339,64 @@ fun SettingsScreen(
             onSubmit = viewModel::submitGoogleRegistration
         )
     }
+
+    state.availableAppUpdate?.let { update ->
+        AppUpdateAvailableDialog(
+            info = update,
+            onDismiss = viewModel::dismissAppUpdateDialog,
+            onOpenDownload = { url ->
+                viewModel.dismissAppUpdateDialog()
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AppUpdateAvailableDialog(
+    info: AppUpdateInfo,
+    onDismiss: () -> Unit,
+    onOpenDownload: (String) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("새 버전 업데이트 (v${info.latestVersion})") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "현재 버전: v${info.currentVersion} → 최신 버전: v${info.latestVersion}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (info.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = info.releaseNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onOpenDownload(info.downloadUrl) }) {
+                Text("APK 다운로드")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("나중에")
+            }
+        }
+    )
 }
 
 @Composable
@@ -294,7 +478,142 @@ private fun GoogleRegistrationRequestDialog(
 }
 
 @Composable
+private fun BackupDestinationPickerDialog(
+    action: BackupActionType,
+    destinations: List<BackupDestination>,
+    onDismiss: () -> Unit,
+    onSelect: (BackupDestination) -> Unit
+) {
+    val isBackup = action == BackupActionType.BACKUP
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isBackup) "백업 장소 선택" else "복원 장소 선택") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (isBackup) {
+                        "암호화 백업(.blbak)을 저장할 위치를 선택하세요."
+                    } else {
+                        "암호화 백업(.blbak)을 불러올 위치를 선택하세요."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                destinations.forEach { destination ->
+                    val icon = when (destination) {
+                        BackupDestination.SERVER -> Icons.Outlined.Dns
+                        BackupDestination.LOCAL -> Icons.Outlined.PhoneAndroid
+                        BackupDestination.CLOUD -> Icons.Outlined.Cloud
+                    }
+                    val desc = if (isBackup) destination.backupDescription else destination.restoreDescription
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(destination) },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = destination.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        }
+    )
+}
+
+@Composable
+private fun DocumentRestorePassphraseDialog(
+    pending: PendingDocumentRestore,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${pending.destination.displayName} 백업 복원") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "선택한 파일: ${pending.filename}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "백업 암호를 입력하세요. 암호가 틀리면 기존 데이터는 변경되지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("백업 암호") },
+                    placeholder = { Text("기존 평문 백업은 빈칸 가능") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showPassword) "암호 숨기기" else "암호 보기"
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(passphrase) }) {
+                Text("덮어쓰기 복원")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        }
+    )
+}
+
+@Composable
 private fun EncryptedBackupPassphraseDialog(
+    destination: BackupDestination,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -306,13 +625,22 @@ private fun EncryptedBackupPassphraseDialog(
     val mismatch = confirmPassphrase.isNotEmpty() && passphrase != confirmPassphrase
     val canSubmit = passphrase.length >= EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH && passphrase == confirmPassphrase
 
+    val description = when (destination) {
+        BackupDestination.SERVER ->
+            "독서 기록, 모든 설정(API 키·홈서버 설정 포함), 직접 촬영한 표지 이미지를 압축·암호화(.blbak)해 홈서버에 저장합니다. 암호는 기기에 저장되지 않으니 꼭 기억해 두세요."
+        BackupDestination.LOCAL ->
+            "독서 기록, 모든 설정, 직접 촬영한 표지 이미지를 압축·암호화(.blbak)해 기기 로컬 저장소에 저장합니다. 암호는 기기에 저장되지 않으니 꼭 기억해 두세요."
+        BackupDestination.CLOUD ->
+            "독서 기록, 모든 설정, 직접 촬영한 표지 이미지를 압축·암호화(.blbak)합니다. 다음 화면에서 Google Drive·OneDrive 등 클라우드 드라이브를 선택해 저장하세요. 암호는 기기에 저장되지 않으니 꼭 기억해 두세요."
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("암호화 전체 백업") },
+        title = { Text("${destination.displayName} 암호화 백업") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "독서 기록, 모든 설정(API 키·홈서버 설정 포함), 직접 촬영한 표지 이미지를 압축·암호화(.blbak)해 홈서버에 저장합니다. 암호는 기기에 저장되지 않으니 꼭 기억해 두세요.",
+                    description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -667,24 +995,34 @@ private fun HomeServerCard(
 
             HorizontalDivider()
 
+            Text(
+                text = if (savedConfig.isConfigured) {
+                    "암호화 백업(.blbak): 홈서버 · 로컬 저장소 · 클라우드 드라이브 지원"
+                } else {
+                    "암호화 백업(.blbak): 로컬 저장소 · 클라우드 드라이브 지원"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onBackupNow,
-                    enabled = !isBackupRunning && savedConfig.isConfigured,
+                    enabled = !isBackupRunning,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("즉시 백업")
+                    Text("암호화 백업")
                 }
                 OutlinedButton(
                     onClick = onRequestRestore,
-                    enabled = !isBackupRunning && savedConfig.isConfigured,
+                    enabled = !isBackupRunning,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("최신 복원")
+                    Text("백업 복원")
                 }
             }
             if (isBackupRunning) {
@@ -792,7 +1130,7 @@ private fun ThemePickerCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("앱 테마 선택 (8종)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("앱 테마 선택 (${AppThemeStyle.entries.size}종)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
                 "선택한 테마가 앱 전체에 즉시 적용됩니다.",
                 style = MaterialTheme.typography.bodySmall,

@@ -264,4 +264,67 @@ class HomeServerBackupSyncManagerTest {
         assertTrue(unpacked.settings?.geminiModels.isNullOrEmpty())
         assertTrue(unpacked.settings?.openRouterModels.isNullOrEmpty())
     }
+
+    @Test
+    fun offlineEncryptedPackageAndBytesRestoreRequireNoNetworkCalls() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val coverManager = CoverImageManager(context)
+        coverManager.clearAllCovers()
+        val coverBytes = byteArrayOf(1, 3, 5, 7, 9)
+        val coverRelPath = coverManager.writeCoverFile("offline-cover.webp", coverBytes)!!
+
+        database.bookDao().insert(
+            BookEntity(
+                uuid = "book-offline-1",
+                isbn13 = "9788966260959",
+                title = "로컬 암호화 백업 책",
+                author = "저자",
+                categoryL1 = "기술과학",
+                totalPages = 240,
+                coverLocalPath = coverRelPath,
+                source = "MANUAL",
+                createdAt = 1_000L,
+                updatedAt = 1_000L
+            )
+        )
+
+        var networkCalls = 0
+        val engine = MockEngine {
+            networkCalls++
+            respond("{}", HttpStatusCode.InternalServerError)
+        }
+        val syncManager = HomeServerBackupSyncManager(
+            backupManager = backupManager,
+            homeServerClient = HomeServerClient(
+                httpClient = HttpClient(engine),
+                visionHttpClient = HttpClient(engine),
+                configProvider = { HomeServerConfig(enabled = false) }
+            ),
+            coverImageManager = coverManager
+        )
+
+        val pkg = syncManager.createEncryptedBackupPackage(passphrase = "offline-pass-123").getOrThrow()
+        assertEquals(0, networkCalls)
+        assertEquals(1, pkg.bookCount)
+        assertTrue(pkg.filename.endsWith(".blbak"))
+        assertTrue(EncryptedBackupArchive.isEncryptedBackup(pkg.bytes))
+
+        // Clear local DB and covers
+        database.backupDao().clearBooks()
+        coverManager.clearAllCovers()
+
+        // Wrong passphrase keeps DB untouched
+        val failed = syncManager.restoreEncryptedBytes(pkg.bytes, "wrong-pass")
+        assertTrue(failed.isFailure)
+        assertEquals(0, database.backupDao().getAllBooks().size)
+
+        // Correct passphrase restores offline without any network call
+        val restored = syncManager.restoreEncryptedBytes(pkg.bytes, "offline-pass-123").getOrThrow()
+        assertEquals(0, networkCalls)
+        assertTrue(restored.wasEncrypted)
+        assertEquals(1, restored.counts.books)
+        assertEquals(1, restored.restoredCovers)
+        assertEquals("로컬 암호화 백업 책", database.backupDao().getAllBooks().single().title)
+        assertArrayEquals(coverBytes, coverManager.resolveCoverFile(coverRelPath)!!.readBytes())
+    }
 }

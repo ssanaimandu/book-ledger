@@ -109,6 +109,9 @@ class BackupManager(
         coverLocalPath = coverLocalPath,
         tags = tags,
         dueDate = dueDate,
+        ownershipType = ownershipType,
+        lentTo = lentTo,
+        shelfName = shelfName,
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt
@@ -131,6 +134,9 @@ class BackupManager(
         coverLocalPath = if (preserveCoverPaths) coverLocalPath else null,
         tags = tags,
         dueDate = dueDate?.takeIf { it.isNotBlank() },
+        ownershipType = ownershipType.ifBlank { "OWNED_PAPER" },
+        lentTo = lentTo?.takeIf { it.isNotBlank() },
+        shelfName = shelfName?.takeIf { it.isNotBlank() },
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt

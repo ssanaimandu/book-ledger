@@ -16,6 +16,7 @@ import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.data.remote.homeserver.HomeServerFirstBookLookupDataSource
 import com.bookledger.data.remote.nl.NationalLibraryBookLookupDataSource
+import com.bookledger.data.remote.update.AppUpdateChecker
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.StatsRepository
 import com.bookledger.domain.logic.LogicalDateProvider
@@ -41,6 +42,7 @@ interface AppContainer {
     val backupManager: BackupManager
     val homeServerBackupSyncManager: HomeServerBackupSyncManager
     val dueDateAlarmScheduler: DueDateAlarmScheduler
+    val appUpdateChecker: AppUpdateChecker
     suspend fun syncFamilyShelfSafely()
 }
 
@@ -144,6 +146,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val dueDateAlarmScheduler: DueDateAlarmScheduler by lazy {
         DueDateAlarmScheduler(appContext)
+    }
+
+    override val appUpdateChecker: AppUpdateChecker by lazy {
+        AppUpdateChecker(httpClient = httpClient)
     }
 
     override suspend fun syncFamilyShelfSafely() {

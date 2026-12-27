@@ -18,6 +18,29 @@ enum class BookSource {
     GOOGLE_BOOKS
 }
 
+enum class OwnershipType(val displayName: String) {
+    OWNED_PAPER("종이책 소장"),
+    EBOOK("전자책"),
+    LIBRARY("도서관 대출"),
+    LENT_OUT("지인 대여 중"),
+    WISHLIST("위시리스트");
+
+    companion object {
+        fun fromName(raw: String?): OwnershipType =
+            entries.firstOrNull { it.name == raw } ?: OWNED_PAPER
+    }
+}
+
+enum class LibraryViewMode {
+    LIST,
+    GRID;
+
+    companion object {
+        fun fromName(raw: String?): LibraryViewMode =
+            entries.firstOrNull { it.name == raw } ?: LIST
+    }
+}
+
 data class Book(
     val id: Long = 0L,
     val uuid: String,
@@ -35,6 +58,9 @@ data class Book(
     val coverLocalPath: String? = null,
     val tags: List<String> = emptyList(),
     val dueDate: String? = null,
+    val ownershipType: OwnershipType = OwnershipType.OWNED_PAPER,
+    val lentTo: String? = null,
+    val shelfName: String? = null,
     val source: BookSource = BookSource.MANUAL,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L

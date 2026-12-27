@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,9 +32,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeStyle by appContainer.userPreferences.appThemeStyle
                 .collectAsStateWithLifecycle(initialValue = AppThemeStyle.EDITORIAL_BOOKSTORE)
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDark = if (themeStyle == AppThemeStyle.DYNAMIC_EXPRESSIVE) {
+                systemDark
+            } else {
+                themeStyle.isDark
+            }
 
-            LaunchedEffect(themeStyle) {
-                if (themeStyle.isDark) {
+            LaunchedEffect(effectiveDark) {
+                if (effectiveDark) {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -46,7 +53,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BookLedgerTheme(themeStyle = themeStyle) {
+            BookLedgerTheme(themeStyle = themeStyle, darkTheme = systemDark) {
                 BookLedgerAppRoot(appContainer = appContainer)
             }
         }

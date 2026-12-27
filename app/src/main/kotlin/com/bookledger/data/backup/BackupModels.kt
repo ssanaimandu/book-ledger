@@ -64,6 +64,9 @@ data class BackupBook(
     @SerialName("cover_local_path") val coverLocalPath: String? = null,
     val tags: String = "",
     @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("ownership_type") val ownershipType: String = "OWNED_PAPER",
+    @SerialName("lent_to") val lentTo: String? = null,
+    @SerialName("shelf_name") val shelfName: String? = null,
     val source: String,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long

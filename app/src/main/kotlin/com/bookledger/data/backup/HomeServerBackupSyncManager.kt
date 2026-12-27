@@ -22,6 +22,33 @@ data class FullRestoreSummary(
     val wasEncrypted: Boolean
 )
 
+data class EncryptedBackupPackage(
+    val bytes: ByteArray,
+    val filename: String,
+    val bookCount: Int,
+    val schemaVersion: Int,
+    val appVersion: String
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is EncryptedBackupPackage) return false
+        return bytes.contentEquals(other.bytes) &&
+            filename == other.filename &&
+            bookCount == other.bookCount &&
+            schemaVersion == other.schemaVersion &&
+            appVersion == other.appVersion
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + filename.hashCode()
+        result = 31 * result + bookCount
+        result = 31 * result + schemaVersion
+        result = 31 * result + appVersion.hashCode()
+        return result
+    }
+}
+
 class HomeServerBackupSyncManager(
     private val backupManager: BackupManager,
     private val homeServerClient: HomeServerClient,
@@ -47,10 +74,9 @@ class HomeServerBackupSyncManager(
             .map { HomeServerBackupOutcome.Uploaded(it) }
     }
 
-    suspend fun backupEncryptedNow(
-        passphrase: String,
-        mode: String = "manual"
-    ): Result<HomeServerBackupOutcome> {
+    suspend fun createEncryptedBackupPackage(
+        passphrase: String
+    ): Result<EncryptedBackupPackage> {
         if (passphrase.length < EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH) {
             return Result.failure(
                 IllegalArgumentException("백업 암호는 ${EncryptedBackupArchive.MIN_PASSPHRASE_LENGTH}자 이상 입력해 주세요.")
@@ -62,10 +88,6 @@ class HomeServerBackupSyncManager(
 
         val envelope = runCatching { json.decodeFromString<BackupEnvelope>(rawJson) }
             .getOrElse { return Result.failure(it) }
-
-        if (mode == "auto" && envelope.counts.books == 0) {
-            return Result.success(HomeServerBackupOutcome.SkippedEmpty)
-        }
 
         val settingsSnapshot = captureSettingsSnapshot()
         val covers = withContext(Dispatchers.IO) {
@@ -86,11 +108,33 @@ class HomeServerBackupSyncManager(
             )
         }.getOrElse { return Result.failure(it) }
 
+        return Result.success(
+            EncryptedBackupPackage(
+                bytes = archiveBytes,
+                filename = BackupDestination.defaultBackupFilename(),
+                bookCount = envelope.counts.books,
+                schemaVersion = envelope.dbSchemaVersion,
+                appVersion = envelope.appVersion
+            )
+        )
+    }
+
+    suspend fun backupEncryptedNow(
+        passphrase: String,
+        mode: String = "manual"
+    ): Result<HomeServerBackupOutcome> {
+        val pkg = createEncryptedBackupPackage(passphrase)
+            .getOrElse { return Result.failure(it) }
+
+        if (mode == "auto" && pkg.bookCount == 0) {
+            return Result.success(HomeServerBackupOutcome.SkippedEmpty)
+        }
+
         return homeServerClient.uploadEncryptedBackup(
-            bytes = archiveBytes,
-            bookCount = envelope.counts.books,
-            schemaVersion = envelope.dbSchemaVersion,
-            appVersion = envelope.appVersion,
+            bytes = pkg.bytes,
+            bookCount = pkg.bookCount,
+            schemaVersion = pkg.schemaVersion,
+            appVersion = pkg.appVersion,
             mode = mode
         ).map { HomeServerBackupOutcome.Uploaded(it) }
     }
@@ -117,6 +161,13 @@ class HomeServerBackupSyncManager(
             homeServerClient.downloadBackupBytesByFilename(filename)
         }.getOrElse { return Result.failure(it) }
 
+        return restoreEncryptedBytes(bytes = bytes, passphrase = passphrase)
+    }
+
+    suspend fun restoreEncryptedBytes(
+        bytes: ByteArray,
+        passphrase: String
+    ): Result<FullRestoreSummary> {
         if (!EncryptedBackupArchive.isEncryptedBackup(bytes)) {
             // Backward-compatible fallback for legacy plain JSON snapshots
             val rawJson = bytes.toString(Charsets.UTF_8)

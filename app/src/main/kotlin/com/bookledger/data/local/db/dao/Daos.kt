@@ -32,6 +32,9 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE isbn13 = :isbn13 LIMIT 1")
     suspend fun findByIsbn13(isbn13: String): BookEntity?
 
+    @Query("SELECT * FROM books WHERE LOWER(TRIM(title)) = LOWER(TRIM(:title)) AND LOWER(TRIM(author)) = LOWER(TRIM(:author)) LIMIT 1")
+    suspend fun findByTitleAndAuthor(title: String, author: String): BookEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(book: BookEntity): Long
 

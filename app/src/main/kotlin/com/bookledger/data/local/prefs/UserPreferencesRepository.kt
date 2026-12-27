@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.bookledger.domain.model.ApiKeysConfig
 import com.bookledger.domain.model.DueDateAlarmSettings
 import com.bookledger.domain.model.HomeServerConfig
+import com.bookledger.domain.model.LibraryViewMode
 import com.bookledger.ui.theme.AppThemeStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -42,6 +43,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     val appThemeStyle: Flow<AppThemeStyle> = context.dataStore.data
         .map { prefs -> AppThemeStyle.fromName(prefs[KEY_APP_THEME_STYLE]) }
+
+    val libraryViewMode: Flow<LibraryViewMode> = context.dataStore.data
+        .map { prefs -> LibraryViewMode.fromName(prefs[KEY_LIBRARY_VIEW_MODE]) }
 
     val dueDateAlarmSettings: Flow<DueDateAlarmSettings> = context.dataStore.data
         .map { prefs ->
@@ -94,6 +98,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[KEY_APP_THEME_STYLE] = style.name }
     }
 
+    suspend fun setLibraryViewMode(mode: LibraryViewMode) {
+        context.dataStore.edit { prefs -> prefs[KEY_LIBRARY_VIEW_MODE] = mode.name }
+    }
+
     suspend fun getDueDateAlarmSettings(): DueDateAlarmSettings = dueDateAlarmSettings.first()
 
     suspend fun saveDueDateAlarmSettings(settings: DueDateAlarmSettings) {
@@ -126,6 +134,7 @@ class UserPreferencesRepository(private val context: Context) {
         private val KEY_HS_AUTO_BACKUP = booleanPreferencesKey("hs_auto_backup")
         private val KEY_HS_FALLBACK_DIRECT = booleanPreferencesKey("hs_fallback_direct")
         private val KEY_APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
+        private val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         private val KEY_DUE_ALARM_ENABLED = booleanPreferencesKey("due_alarm_enabled")
         private val KEY_DUE_ALARM_DAYS_BEFORE = intPreferencesKey("due_alarm_days_before")
         private val KEY_DUE_ALARM_HOUR = intPreferencesKey("due_alarm_hour")

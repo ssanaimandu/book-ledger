@@ -3,6 +3,8 @@ package com.bookledger.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bookledger.BuildConfig
+import com.bookledger.data.backup.BackupDestination
+import com.bookledger.data.backup.EncryptedBackupPackage
 import com.bookledger.data.backup.HomeServerBackupOutcome
 import com.bookledger.data.backup.HomeServerBackupSyncManager
 import com.bookledger.data.local.db.BookLedgerDatabase
@@ -13,6 +15,8 @@ import com.bookledger.data.remote.homeserver.HomeServerBackupSnapshotDto
 import com.bookledger.data.remote.homeserver.HomeServerCircuitBreaker
 import com.bookledger.data.remote.homeserver.HomeServerClient
 import com.bookledger.data.remote.homeserver.HomeServerGoogleAuthException
+import com.bookledger.data.remote.update.AppUpdateChecker
+import com.bookledger.data.remote.update.AppUpdateInfo
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.domain.lookup.BookLookupDataSource
 import com.bookledger.domain.model.ApiKeysConfig
@@ -26,6 +30,37 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+enum class BackupActionType {
+    BACKUP,
+    RESTORE
+}
+
+data class PendingBackupExport(
+    val destination: BackupDestination,
+    val pkg: EncryptedBackupPackage
+)
+
+data class PendingDocumentRestore(
+    val destination: BackupDestination,
+    val filename: String,
+    val bytes: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PendingDocumentRestore) return false
+        return destination == other.destination &&
+            filename == other.filename &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = destination.hashCode()
+        result = 31 * result + filename.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        return result
+    }
+}
 
 data class PendingGoogleRegistration(
     val baseUrl: String,
@@ -47,19 +82,35 @@ data class SettingsUiState(
     val isSubmittingRegistration: Boolean = false,
     val homeServerTestMessage: String? = null,
     val isHomeServerBackupRunning: Boolean = false,
+    val backupDestinationPickerAction: BackupActionType? = null,
+    val activeBackupDestination: BackupDestination = BackupDestination.SERVER,
     val showHomeServerBackupDialog: Boolean = false,
     val showHomeServerRestoreDialog: Boolean = false,
+    val pendingDocumentRestore: PendingDocumentRestore? = null,
     val isLoadingSnapshots: Boolean = false,
     val serverSnapshots: List<HomeServerBackupSnapshotDto> = emptyList(),
     val selectedSnapshotFilename: String? = null,
     val isTestingApi: Boolean = false,
     val apiTestMessage: String? = null,
+    val isCheckingUpdate: Boolean = false,
+    val appUpdateMessage: String? = null,
+    val availableAppUpdate: AppUpdateInfo? = null,
     val appVersion: String = BuildConfig.VERSION_NAME,
     val dbSchemaVersion: Int = BookLedgerDatabase.SCHEMA_VERSION
-)
+) {
+    val availableBackupDestinations: List<BackupDestination>
+        get() = BackupDestination.availableFor(homeServerConfig.isConfigured)
+}
 
 sealed interface SettingsUiEffect {
     data class ShowSnackbar(val message: String) : SettingsUiEffect
+    data class LaunchCreateBackupDocument(
+        val destination: BackupDestination,
+        val suggestedFilename: String
+    ) : SettingsUiEffect
+    data class LaunchOpenBackupDocument(
+        val destination: BackupDestination
+    ) : SettingsUiEffect
 }
 
 class SettingsViewModel(
@@ -70,6 +121,7 @@ class SettingsViewModel(
     private val homeServerBackupSyncManager: HomeServerBackupSyncManager? = null,
     private val bookRepository: BookRepository? = null,
     private val dueDateAlarmScheduler: DueDateAlarmScheduler? = null,
+    private val appUpdateChecker: AppUpdateChecker? = null,
     private val onShelfChanged: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
@@ -78,6 +130,8 @@ class SettingsViewModel(
 
     private val _effects = Channel<SettingsUiEffect>(Channel.BUFFERED)
     val effects = _effects.receiveAsFlow()
+
+    private var pendingBackupExport: PendingBackupExport? = null
 
     init {
         viewModelScope.launch {
@@ -312,12 +366,180 @@ class SettingsViewModel(
         }
     }
 
+    fun requestBackupDestinationPicker() {
+        _uiState.update { it.copy(backupDestinationPickerAction = BackupActionType.BACKUP) }
+    }
+
+    fun requestRestoreDestinationPicker() {
+        _uiState.update { it.copy(backupDestinationPickerAction = BackupActionType.RESTORE) }
+    }
+
+    fun dismissBackupDestinationPicker() {
+        _uiState.update { it.copy(backupDestinationPickerAction = null) }
+    }
+
+    fun selectBackupDestination(destination: BackupDestination) {
+        val action = _uiState.value.backupDestinationPickerAction ?: return
+        _uiState.update { it.copy(backupDestinationPickerAction = null) }
+        when (action) {
+            BackupActionType.BACKUP -> {
+                _uiState.update {
+                    it.copy(
+                        activeBackupDestination = destination,
+                        showHomeServerBackupDialog = true
+                    )
+                }
+            }
+            BackupActionType.RESTORE -> {
+                when (destination) {
+                    BackupDestination.SERVER -> requestHomeServerRestoreDialog()
+                    BackupDestination.LOCAL, BackupDestination.CLOUD -> {
+                        viewModelScope.launch {
+                            _effects.send(SettingsUiEffect.LaunchOpenBackupDocument(destination))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun requestHomeServerBackupDialog() {
-        _uiState.update { it.copy(showHomeServerBackupDialog = true) }
+        _uiState.update {
+            it.copy(
+                activeBackupDestination = BackupDestination.SERVER,
+                showHomeServerBackupDialog = true
+            )
+        }
     }
 
     fun dismissHomeServerBackupDialog() {
         _uiState.update { it.copy(showHomeServerBackupDialog = false) }
+    }
+
+    fun confirmEncryptedBackup(passphrase: String) {
+        val destination = _uiState.value.activeBackupDestination
+        if (destination == BackupDestination.SERVER) {
+            confirmHomeServerBackup(passphrase)
+            return
+        }
+        val syncManager = homeServerBackupSyncManager ?: return
+        _uiState.update { it.copy(showHomeServerBackupDialog = false, isHomeServerBackupRunning = true) }
+        viewModelScope.launch {
+            syncManager.createEncryptedBackupPackage(passphrase = passphrase).fold(
+                onSuccess = { pkg ->
+                    pendingBackupExport = PendingBackupExport(destination = destination, pkg = pkg)
+                    _uiState.update { it.copy(isHomeServerBackupRunning = false) }
+                    _effects.send(
+                        SettingsUiEffect.LaunchCreateBackupDocument(
+                            destination = destination,
+                            suggestedFilename = pkg.filename
+                        )
+                    )
+                },
+                onFailure = { error ->
+                    _uiState.update { it.copy(isHomeServerBackupRunning = false) }
+                    _effects.send(
+                        SettingsUiEffect.ShowSnackbar(
+                            "${destination.displayName} 백업 준비 실패: ${error.message}"
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    fun consumePendingBackupExport(): PendingBackupExport? {
+        val current = pendingBackupExport
+        pendingBackupExport = null
+        return current
+    }
+
+    fun onBackupDocumentExportSuccess(
+        destination: BackupDestination,
+        filename: String,
+        bookCount: Int
+    ) {
+        viewModelScope.launch {
+            _effects.send(
+                SettingsUiEffect.ShowSnackbar(
+                    "${destination.displayName} 백업 완료: 도서 ${bookCount}권 ($filename)"
+                )
+            )
+        }
+    }
+
+    fun onBackupDocumentExportCancelled() {
+        pendingBackupExport = null
+    }
+
+    fun onBackupDocumentExportFailure(destination: BackupDestination, message: String) {
+        pendingBackupExport = null
+        viewModelScope.launch {
+            _effects.send(
+                SettingsUiEffect.ShowSnackbar("${destination.displayName} 백업 저장 실패: $message")
+            )
+        }
+    }
+
+    fun onRestoreDocumentLoaded(
+        destination: BackupDestination,
+        filename: String,
+        bytes: ByteArray
+    ) {
+        _uiState.update {
+            it.copy(
+                pendingDocumentRestore = PendingDocumentRestore(
+                    destination = destination,
+                    filename = filename,
+                    bytes = bytes
+                )
+            )
+        }
+    }
+
+    fun onRestoreDocumentLoadFailure(destination: BackupDestination, message: String) {
+        viewModelScope.launch {
+            _effects.send(
+                SettingsUiEffect.ShowSnackbar("${destination.displayName} 백업 파일 읽기 실패: $message")
+            )
+        }
+    }
+
+    fun dismissDocumentRestoreDialog() {
+        _uiState.update { it.copy(pendingDocumentRestore = null) }
+    }
+
+    fun confirmDocumentRestore(passphrase: String) {
+        val syncManager = homeServerBackupSyncManager ?: return
+        val pending = _uiState.value.pendingDocumentRestore ?: return
+        _uiState.update { it.copy(pendingDocumentRestore = null, isHomeServerBackupRunning = true) }
+        viewModelScope.launch {
+            syncManager.restoreEncryptedBytes(bytes = pending.bytes, passphrase = passphrase).fold(
+                onSuccess = { summary ->
+                    val extra = buildList {
+                        if (summary.restoredCovers > 0) add("표지 ${summary.restoredCovers}장")
+                        if (summary.restoredSettings) add("설정 포함")
+                        if (!summary.wasEncrypted) add("기존 평문 백업")
+                    }.joinToString(", ")
+                    rescheduleDueDateAlarms(userPreferences.getDueDateAlarmSettings())
+                    onShelfChanged?.let { sync -> launch { sync() } }
+                    val suffix = if (extra.isNotEmpty()) " ($extra)" else ""
+                    _effects.send(
+                        SettingsUiEffect.ShowSnackbar(
+                            "${pending.destination.displayName} 복원 완료: 도서 ${summary.counts.books}권, 기록 ${summary.counts.readingLogs}건$suffix"
+                        )
+                    )
+                },
+                onFailure = { error ->
+                    _effects.send(
+                        SettingsUiEffect.ShowSnackbar(
+                            "${pending.destination.displayName} 복원 실패 (기존 데이터 유지): ${error.message}"
+                        )
+                    )
+                }
+            )
+            _uiState.update { it.copy(isHomeServerBackupRunning = false) }
+        }
     }
 
     fun confirmHomeServerBackup(passphrase: String) {
@@ -454,5 +676,44 @@ class SettingsViewModel(
                 }
             )
         }
+    }
+
+    fun checkForAppUpdate() {
+        val checker = appUpdateChecker ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true, appUpdateMessage = null) }
+            checker.checkLatestRelease(currentVersion = _uiState.value.appVersion).fold(
+                onSuccess = { info ->
+                    if (info.hasUpdate) {
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdate = false,
+                                availableAppUpdate = info,
+                                appUpdateMessage = "새 버전 v${info.latestVersion}이 있습니다."
+                            )
+                        }
+                    } else {
+                        val msg = "현재 최신 버전(v${info.currentVersion})을 사용 중입니다."
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdate = false,
+                                availableAppUpdate = null,
+                                appUpdateMessage = msg
+                            )
+                        }
+                        _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+                    }
+                },
+                onFailure = { error ->
+                    val msg = "업데이트 확인 실패: ${error.message}"
+                    _uiState.update { it.copy(isCheckingUpdate = false, appUpdateMessage = msg) }
+                    _effects.send(SettingsUiEffect.ShowSnackbar(msg))
+                }
+            )
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        _uiState.update { it.copy(availableAppUpdate = null) }
     }
 }

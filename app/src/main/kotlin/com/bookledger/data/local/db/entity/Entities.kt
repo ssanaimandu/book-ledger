@@ -11,6 +11,7 @@ import com.bookledger.domain.model.BookNote
 import com.bookledger.domain.model.BookSource
 import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.EntryMode
+import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.ReadingSession
 import com.bookledger.domain.model.SessionStatus
@@ -40,6 +41,9 @@ data class BookEntity(
     @ColumnInfo(name = "cover_local_path") val coverLocalPath: String? = null,
     @ColumnInfo(name = "tags", defaultValue = "''") val tags: String = "",
     @ColumnInfo(name = "due_date") val dueDate: String? = null,
+    @ColumnInfo(name = "ownership_type", defaultValue = "'OWNED_PAPER'") val ownershipType: String = OwnershipType.OWNED_PAPER.name,
+    @ColumnInfo(name = "lent_to") val lentTo: String? = null,
+    @ColumnInfo(name = "shelf_name") val shelfName: String? = null,
     val source: String,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long
@@ -176,6 +180,9 @@ fun BookEntity.toDomain(): Book = Book(
     coverLocalPath = coverLocalPath,
     tags = BookTagHelper.decode(tags),
     dueDate = dueDate?.takeIf { it.isNotBlank() },
+    ownershipType = OwnershipType.fromName(ownershipType),
+    lentTo = lentTo?.takeIf { it.isNotBlank() },
+    shelfName = shelfName?.takeIf { it.isNotBlank() },
     source = runCatching { BookSource.valueOf(source) }.getOrDefault(BookSource.MANUAL),
     createdAt = createdAt,
     updatedAt = updatedAt
@@ -198,6 +205,9 @@ fun Book.toEntity(): BookEntity = BookEntity(
     coverLocalPath = coverLocalPath,
     tags = BookTagHelper.encode(tags),
     dueDate = dueDate?.takeIf { it.isNotBlank() },
+    ownershipType = ownershipType.name,
+    lentTo = lentTo?.trim()?.takeIf { it.isNotEmpty() },
+    shelfName = shelfName?.trim()?.takeIf { it.isNotEmpty() },
     source = source.name,
     createdAt = createdAt,
     updatedAt = updatedAt
