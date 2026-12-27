@@ -13,12 +13,13 @@ import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.SessionStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +35,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class HomeViewModelLibraryToolsTest {
 
-    private val testDispatcher = StandardTestDispatcher()
+    private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var database: BookLedgerDatabase
     private lateinit var repository: BookRepository
     private lateinit var prefs: UserPreferencesRepository
@@ -57,7 +58,7 @@ class HomeViewModelLibraryToolsTest {
     }
 
     @Test
-    fun filtersByOwnershipAndShelfAndTogglesGridAndBulkSelection() = runTest(testDispatcher) {
+    fun filtersByOwnershipAndShelfAndTogglesGridAndBulkSelection() = runBlocking {
         val id1 = repository.createBookWithInitialSession(
             isbn13 = null, title = "종이책 1", subtitle = null, author = "저자1",
             publisher = null, pubYear = null, rawCategory = null, categoryL1 = "문학",
@@ -79,41 +80,39 @@ class HomeViewModelLibraryToolsTest {
             logicalDateProvider = LogicalDateProvider()
         )
         val collectJob = launch { vm.uiState.collect {} }
-        advanceUntilIdle()
 
-        assertEquals(2, vm.uiState.value.books.size)
-        assertEquals(listOf("개발서", "인생책"), vm.uiState.value.availableShelves)
+        val loaded = withTimeout(5_000L) { vm.uiState.first { !it.isLoading && it.books.size == 2 } }
+        assertEquals(2, loaded.books.size)
+        assertEquals(listOf("개발서", "인생책"), loaded.availableShelves)
 
         // Toggle grid view
         vm.toggleViewMode()
-        advanceUntilIdle()
-        assertEquals(LibraryViewMode.GRID, vm.uiState.value.viewMode)
+        val gridState = withTimeout(5_000L) { vm.uiState.first { it.viewMode == LibraryViewMode.GRID } }
+        assertEquals(LibraryViewMode.GRID, gridState.viewMode)
 
         // Filter by ownership
         vm.onOwnershipFilterChange(OwnershipType.EBOOK)
-        advanceUntilIdle()
-        assertEquals(1, vm.uiState.value.books.size)
-        assertEquals(id2, vm.uiState.value.books.single().book.id)
+        val ebookState = withTimeout(5_000L) { vm.uiState.first { it.selectedOwnership == OwnershipType.EBOOK && it.books.size == 1 } }
+        assertEquals(id2, ebookState.books.single().book.id)
 
         // Clear ownership filter & filter by shelf
         vm.onOwnershipFilterChange(OwnershipType.EBOOK)
         vm.onShelfFilterChange("인생책")
-        advanceUntilIdle()
-        assertEquals(1, vm.uiState.value.books.size)
-        assertEquals(id1, vm.uiState.value.books.single().book.id)
+        val shelfState = withTimeout(5_000L) { vm.uiState.first { it.selectedShelf == "인생책" && it.books.size == 1 } }
+        assertEquals(id1, shelfState.books.single().book.id)
 
         // Clear shelf filter & bulk select + add tag
         vm.onShelfFilterChange("인생책")
-        advanceUntilIdle()
+        withTimeout(5_000L) { vm.uiState.first { it.selectedShelf == null && it.books.size == 2 } }
         vm.enterSelectionMode(id1)
         vm.selectAllVisible()
-        advanceUntilIdle()
-        assertTrue(vm.uiState.value.isSelectionMode)
-        assertEquals(setOf(id1, id2), vm.uiState.value.selectedBookIds)
+        val selectedState = withTimeout(5_000L) { vm.uiState.first { it.isSelectionMode && it.selectedBookIds.size == 2 } }
+        assertTrue(selectedState.isSelectionMode)
+        assertEquals(setOf(id1, id2), selectedState.selectedBookIds)
 
         vm.bulkAddTag("필독")
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.isSelectionMode)
+        val afterBulk = withTimeout(5_000L) { vm.uiState.first { !it.isSelectionMode && "필독" in it.availableTags } }
+        assertFalse(afterBulk.isSelectionMode)
         assertTrue("필독" in repository.findBook(id1)!!.tags)
         assertTrue("필독" in repository.findBook(id2)!!.tags)
 
