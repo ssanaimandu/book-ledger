@@ -355,7 +355,7 @@ fun ScannerScreen(
                 is ScanState.RecognizingCover -> "${s.engineLabel}로 표지 분석 중..."
                 is ScanState.SearchingCandidates -> "'${s.queryText}' 검색 중..."
                 is ScanState.Stabilizing -> "ISBN 인식 중: ${s.isbn13}"
-                else -> "ISBN 바코드는 자동 인식됩니다. 바코드가 없으면 표지를 촬영하세요."
+                else -> "바코드 또는 인쇄된 ISBN 숫자를 비추면 자동 인식됩니다. 없으면 표지를 촬영하세요."
             }
             val isBusy = isCapturing ||
                 state.scanState is ScanState.Fetching ||

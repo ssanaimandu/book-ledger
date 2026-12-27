@@ -1,6 +1,6 @@
 # BookLedger — 프로젝트 개발 현황 및 기술 문서
 
-> 기준일: 2026-12-27 · 대상 버전: **v1.5.1** (`versionCode = 13`)
+> 기준일: 2026-12-27 · 대상 버전: **v1.5.2** (`versionCode = 14`)
 
 이 문서는 BookLedger 모노레포의 **최신 구현 상태**를 정리한 기술 기준 문서입니다.  
 초기 설계서([Requirements.md](Requirements.md), [Design.md](Design.md))와 홈서버 도입 스프린트 설계서([sprint-homeserver/](sprint-homeserver/))는 아카이브 성격이며, 현재 코드와 다른 부분이 있을 경우 **본 문서와 실제 소스 코드**를 기준으로 판단하세요.
@@ -11,7 +11,7 @@
 
 | 항목 | 현재 상태 |
 | :--- | :--- |
-| Android 앱 버전 | **v1.5.1** (`versionCode = 13`, `minSdk = 26`, `targetSdk = 35`, `compileSdk = 36`, `arm64-v8a`) |
+| Android 앱 버전 | **v1.5.2** (`versionCode = 14`, `minSdk = 26`, `targetSdk = 35`, `compileSdk = 36`, `arm64-v8a`) |
 | Android DB 스키마 | Room DB **`SCHEMA_VERSION = 4`** (`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`) |
 | Android 단위 테스트 | **99/99 통과** (`failures=0`, `errors=0`, `skipped=0`), Kotlin 컴파일러 경고 **0건** |
 | Release APK 크기 | **3.2 MB** (R8 축소·난독화, `arm64-v8a` 단일 ABI) |
@@ -27,6 +27,7 @@
 - **v1.4.1** (`ba3d6c3`): Google 미등록 계정 신규 가입 신청(Android) 및 `/admin` 승인·거절 워크플로우, 모노레포 폴더 구조 통일(`homeserver/`), 안드로이드 미사용 코드/경고 정리, `README.md` 최신화
 - **v1.5.0**: 홈서버·로컬·클라우드 `.blbak` 암호화 백업/복원(SAF), 표지 3열 그리드 뷰 및 커스텀 책장(컬렉션), 소장 형태(`OwnershipType`)·대여자 관리(Room v4 `MIGRATION_3_4`), 제목+저자 중복 등록 방지 및 서재 일괄 정리 도구, GitHub Releases 인앱 새 버전 확인, `DESIGN.md` 기반 Material 3 Expressive 디자인 토큰·공통 컴포넌트 및 Dynamic Expressive 테마 개편
 - **v1.5.1**: 서재 상단 「지금 읽고 있는 책」 표지 블러 히어로 카드, 상태 1줄 필터 + 상세 필터 바텀시트 다이어트, 입체 책 표지(`TactileBookCover`)·책장 선반(`BookshelfPlank`) 그리드 뷰, 도서 상세 표지 블러 히어로 헤더, 빈 서재·통계용 커스텀 벡터 일러스트 추가
+- **v1.5.2**: 바코드 없는 도서용 인쇄 ISBN-10/13 숫자 실시간 하이브리드 OCR 스캔(`BarcodeAnalyzer` + `IsbnTextExtractor`) 및 표지·판권지 촬영/갤러리 인쇄 ISBN 우선 추출, 홈서버 LiteLLM 최신 Gemini/Gemma 모델(`gemini-3-flash-preview`, `gemini-3.1-flash-lite`, `gemma-4-31b-it`) 갱신
 - *(과거 `rc` 프리릴리즈 6개 및 병합 완료된 `feat/homeserver-integration` 브랜치는 정리 완료)*
 
 ---

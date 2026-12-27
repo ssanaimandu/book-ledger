@@ -6,10 +6,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import com.bookledger.domain.logic.IsbnNormalizer
+import com.bookledger.domain.logic.IsbnTextExtractor
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -77,7 +80,8 @@ object ImageResizeUtil {
     }
 
     /**
-     * Checks a still photo for a valid ISBN-13 barcode locally before invoking any LLM.
+     * Checks a still photo for a valid ISBN-13 barcode or printed ISBN-10/13 number locally
+     * before invoking any LLM.
      */
     suspend fun detectIsbnInJpeg(jpegBytes: ByteArray): String? = withContext(Dispatchers.Default) {
         val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return@withContext null
@@ -85,9 +89,10 @@ object ImageResizeUtil {
             .setBarcodeFormats(Barcode.FORMAT_EAN_13)
             .build()
         val scanner = BarcodeScanning.getClient(options)
+        val textRecognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
         try {
             val input = InputImage.fromBitmap(bitmap, 0)
-            suspendCancellableCoroutine { cont ->
+            val fromBarcode = suspendCancellableCoroutine<String?> { cont ->
                 scanner.process(input)
                     .addOnSuccessListener { barcodes ->
                         val isbn = barcodes.firstNotNullOfOrNull { barcode ->
@@ -100,8 +105,24 @@ object ImageResizeUtil {
                         if (cont.isActive) cont.resume(null)
                     }
             }
+            if (fromBarcode != null) return@withContext fromBarcode
+
+            suspendCancellableCoroutine { cont ->
+                textRecognizer.process(input)
+                    .addOnSuccessListener { visionText ->
+                        val lines = visionText.textBlocks.flatMap { block ->
+                            if (block.lines.isNotEmpty()) block.lines.map { it.text } else listOf(block.text)
+                        }
+                        val printed = IsbnTextExtractor.extractFromBlocks(lines)
+                        if (cont.isActive) cont.resume(printed)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            }
         } finally {
             scanner.close()
+            textRecognizer.close()
             bitmap.recycle()
         }
     }
