@@ -99,11 +99,12 @@ import com.bookledger.domain.model.BookNote
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.SessionStatus
-import com.bookledger.ui.components.BookCoverImage
+import com.bookledger.ui.components.BlurredCoverBackdrop
 import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.PhotoEditorDialog
 import com.bookledger.ui.components.QuickLogBottomSheet
 import com.bookledger.ui.components.StatusBadge
+import com.bookledger.ui.components.TactileBookCover
 import com.bookledger.ui.components.TempCaptureFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -212,29 +213,79 @@ fun BookDetailScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    BookCoverImage(
-                        coverUrl = book.coverUrl,
-                        coverLocalPath = book.coverLocalPath,
-                        contentDescription = book.title,
-                        modifier = Modifier
-                            .width(96.dp)
-                            .height(138.dp)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StatusBadge(session.status)
-                        Text(book.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(book.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = listOfNotNull(book.publisher, book.pubYear?.toString(), book.categoryL1).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        BlurredCoverBackdrop(
+                            coverUrl = book.coverUrl,
+                            coverLocalPath = book.coverLocalPath,
+                            scrimColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.matchParentSize()
                         )
-                        book.isbn13?.let {
-                            Text("ISBN $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TactileBookCover(
+                                coverUrl = book.coverUrl,
+                                coverLocalPath = book.coverLocalPath,
+                                contentDescription = book.title,
+                                cornerRadius = 10.dp,
+                                shadowElevation = 10.dp,
+                                modifier = Modifier
+                                    .width(102.dp)
+                                    .height(148.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StatusBadge(session.status)
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = book.ownershipType.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(book.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(book.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = listOfNotNull(
+                                        book.publisher,
+                                        book.pubYear?.toString(),
+                                        book.categoryL1,
+                                        book.shelfName?.let { "책장: $it" }
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                book.lentTo?.takeIf { it.isNotBlank() }?.let { lent ->
+                                    Text(
+                                        text = "대여자: $lent",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                                book.isbn13?.let {
+                                    Text("ISBN $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }

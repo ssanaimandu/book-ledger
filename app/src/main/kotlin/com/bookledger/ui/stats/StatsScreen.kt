@@ -48,6 +48,9 @@ import com.bookledger.domain.model.CategoryShare
 import com.bookledger.domain.model.CategoryShareMode
 import com.bookledger.domain.model.PeriodChartEntry
 import com.bookledger.domain.model.StatsPeriod
+import com.bookledger.ui.components.ExpressiveSurfaceCard
+import com.bookledger.ui.components.ReadingStreakEmblem
+import com.bookledger.ui.theme.withTabularNumbers
 import java.util.Locale
 
 @Composable
@@ -122,6 +125,39 @@ fun StatsScreen(
 
         state.snapshot?.let { snapshot ->
             val summary = snapshot.summary
+            item {
+                ExpressiveSurfaceCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ReadingStreakEmblem(isActive = summary.streakDays > 0)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (summary.streakDays > 0) {
+                                    "${summary.streakDays}일 연속 독서 중!"
+                                } else {
+                                    "오늘 첫 페이지를 열어보세요"
+                                },
+                                style = MaterialTheme.typography.titleMedium.withTabularNumbers(),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$periodTitle · 총 ${summary.totalPages}p 읽고 ${summary.completedCount}권 완독",
+                                style = MaterialTheme.typography.bodySmall.withTabularNumbers(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

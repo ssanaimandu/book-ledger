@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/store/ic_launcher_512.png" width="96" alt="BookLedger 아이콘" />
   <h1>BookLedger</h1>
-  <p>기기 내부 기록을 기본으로 하면서, 선택적으로 개인 홈서버와 연동해 가족과 함께 쓸 수 있는 Android 독서 기록 앱 (Android 8.0 이상, v1.5.0)</p>
+  <p>기기 내부 기록을 기본으로 하면서, 선택적으로 개인 홈서버와 연동해 가족과 함께 쓸 수 있는 Android 독서 기록 앱 (Android 8.0 이상, v1.5.1)</p>
 </div>
 
 ---
