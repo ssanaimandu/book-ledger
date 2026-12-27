@@ -15,6 +15,7 @@ services:
     volumes:
       - ./ts-state:/var/lib/tailscale:Z
       - ./tailscale:/config:ro,Z
+    mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "tailscale status --json | grep -Eq '\"BackendState\":[[:space:]]*\"Running\"'"]
       interval: 10s
