@@ -238,6 +238,12 @@ class BookDetailViewModel(
         }
     }
 
+    fun updateRating(rating: Float) {
+        viewModelScope.launch {
+            bookRepository.updateRating(bookId, rating)
+        }
+    }
+
     fun openLink(url: String) {
         viewModelScope.launch {
             if (UrlValidator.isValidWebUrl(url)) {

@@ -47,6 +47,9 @@ interface BookDao {
     @Query("UPDATE books SET total_pages = :totalPages, updated_at = :updatedAt WHERE id = :bookId")
     suspend fun updateTotalPages(bookId: Long, totalPages: Int, updatedAt: Long)
 
+    @Query("UPDATE books SET rating = :rating, updated_at = :updatedAt WHERE id = :bookId")
+    suspend fun updateRating(bookId: Long, rating: Float, updatedAt: Long)
+
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

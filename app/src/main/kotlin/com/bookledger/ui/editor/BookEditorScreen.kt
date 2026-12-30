@@ -76,6 +76,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import com.bookledger.ui.components.BookCoverImage
 import com.bookledger.ui.components.ExpressiveMorphingChip
+import com.bookledger.ui.components.HalfStarRatingBar
 import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.PhotoEditorDialog
 import com.bookledger.ui.components.TempCaptureFile
@@ -431,6 +432,12 @@ fun BookEditorScreen(
                 placeholder = { Text("예: 인생책, 올해 필독서") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("내 평가 (드래그/탭 · 반 개 단위)", style = MaterialTheme.typography.titleSmall)
+            HalfStarRatingBar(
+                rating = state.rating,
+                onRatingChange = { r -> viewModel.onFieldChange { it.copy(rating = r) } }
             )
 
             Text("태그", style = MaterialTheme.typography.titleSmall)

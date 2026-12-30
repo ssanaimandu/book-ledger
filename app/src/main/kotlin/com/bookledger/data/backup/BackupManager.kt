@@ -112,6 +112,7 @@ class BackupManager(
         ownershipType = ownershipType,
         lentTo = lentTo,
         shelfName = shelfName,
+        rating = rating,
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt
@@ -137,6 +138,7 @@ class BackupManager(
         ownershipType = ownershipType.ifBlank { "OWNED_PAPER" },
         lentTo = lentTo?.takeIf { it.isNotBlank() },
         shelfName = shelfName?.takeIf { it.isNotBlank() },
+        rating = com.bookledger.domain.model.BookRatingHelper.normalize(rating),
         source = source,
         createdAt = createdAt,
         updatedAt = updatedAt

@@ -6,6 +6,7 @@ import com.bookledger.data.local.prefs.UserPreferencesRepository
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.data.repository.LogMutationResult
 import com.bookledger.domain.logic.LogicalDateProvider
+import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.LibraryBookItem
 import com.bookledger.domain.model.LibrarySortOption
@@ -29,6 +30,7 @@ data class HomeUiState(
     val availableShelves: List<String> = emptyList(),
     val selectedShelf: String? = null,
     val availableTags: List<String> = emptyList(),
+    val recommendedTags: List<String> = emptyList(),
     val selectedTag: String? = null,
     val searchQuery: String = "",
     val sortOption: LibrarySortOption = LibrarySortOption.RECENT_LOG,
@@ -95,7 +97,11 @@ class HomeViewModel(
         val logErr = values[6] as String?
 
         val availableTags = allItems.flatMap { it.book.tags }.distinct().sorted()
-        val effectiveTag = filters.tag?.takeIf { it in availableTags }
+        val recommendedTags = BookTagHelper.recommendTags(
+            books = allItems.map { it.book },
+            existingTags = availableTags
+        )
+        val effectiveTag = filters.tag?.takeIf { it.isNotBlank() }
         val availableShelves = allItems.mapNotNull { it.book.shelfName?.takeIf { s -> s.isNotBlank() } }.distinct().sorted()
         val effectiveShelf = filters.shelf?.takeIf { it in availableShelves }
 
@@ -128,6 +134,23 @@ class HomeViewModel(
                     -1f
                 }
             }
+            LibrarySortOption.RATING -> filtered.sortedWith(
+                compareByDescending<LibraryBookItem> { it.book.rating }
+                    .thenByDescending { it.book.updatedAt }
+            )
+            LibrarySortOption.AUTHOR -> filtered.sortedWith(
+                compareBy<LibraryBookItem> { it.book.author.lowercase() }
+                    .thenBy { it.book.title.lowercase() }
+            )
+            LibrarySortOption.DUE_DATE -> filtered.sortedWith(
+                compareBy<LibraryBookItem> { it.book.dueDate.isNullOrBlank() }
+                    .thenBy { it.book.dueDate ?: "9999-12-31" }
+                    .thenByDescending { it.book.updatedAt }
+            )
+            LibrarySortOption.PAGES_DESC -> filtered.sortedWith(
+                compareByDescending<LibraryBookItem> { it.book.totalPages }
+                    .thenByDescending { it.book.updatedAt }
+            )
         }
 
         val visibleIds = sorted.map { it.book.id }.toSet()
@@ -140,6 +163,7 @@ class HomeViewModel(
             availableShelves = availableShelves,
             selectedShelf = effectiveShelf,
             availableTags = availableTags,
+            recommendedTags = recommendedTags,
             selectedTag = effectiveTag,
             searchQuery = filters.query,
             sortOption = filters.sort,

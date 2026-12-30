@@ -67,6 +67,7 @@ data class BackupBook(
     @SerialName("ownership_type") val ownershipType: String = "OWNED_PAPER",
     @SerialName("lent_to") val lentTo: String? = null,
     @SerialName("shelf_name") val shelfName: String? = null,
+    val rating: Float = 0f,
     val source: String,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long

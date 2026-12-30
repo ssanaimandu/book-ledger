@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Inventory2
@@ -97,6 +98,7 @@ import com.bookledger.domain.model.ReadingSession
 import com.bookledger.domain.model.SessionStatus
 import com.bookledger.ui.components.BlurredCoverBackdrop
 import com.bookledger.ui.components.BookshelfPlank
+import com.bookledger.ui.components.CompactStarRatingBadge
 import com.bookledger.ui.components.EmptyBookshelfIllustration
 import com.bookledger.ui.components.ExpressiveLoadingView
 import com.bookledger.ui.components.ExpressiveMorphingChip
@@ -330,17 +332,11 @@ private fun HomeScreenContent(
                             expanded = showSortMenu,
                             onDismissRequest = { showSortMenu = false }
                         ) {
-                            val options = listOf(
-                                LibrarySortOption.RECENT_LOG to "최근 기록순",
-                                LibrarySortOption.RECENT_REGISTERED to "최근 등록순",
-                                LibrarySortOption.TITLE to "제목순",
-                                LibrarySortOption.PROGRESS to "진행률순"
-                            )
-                            options.forEach { (option, label) ->
+                            LibrarySortOption.entries.forEach { option ->
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = label,
+                                            text = option.displayName,
                                             fontWeight = if (state.sortOption == option) FontWeight.Bold else FontWeight.Normal
                                         )
                                     },
@@ -355,7 +351,7 @@ private fun HomeScreenContent(
                 }
             }
 
-            // Streamlined single-row filter bar: Status chips + Detail Filter trigger
+            // Row 1: Sort indicator + Status chips + Detail Filter trigger
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -365,12 +361,12 @@ private fun HomeScreenContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ExpressiveMorphingChip(
-                    selected = activeDetailFilterCount > 0,
-                    label = if (activeDetailFilterCount > 0) "필터 $activeDetailFilterCount" else "필터",
-                    leadingIcon = Icons.Outlined.Tune,
-                    onClick = { showDetailFilterSheet = true },
-                    selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    selected = state.sortOption != LibrarySortOption.RECENT_LOG,
+                    label = state.sortOption.displayName,
+                    leadingIcon = Icons.AutoMirrored.Outlined.Sort,
+                    onClick = { showSortMenu = true },
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 )
                 ExpressiveMorphingChip(
                     selected = state.selectedStatus == null,
@@ -389,44 +385,70 @@ private fun HomeScreenContent(
                         onClick = { onStatusFilterChange(status) }
                     )
                 }
+                ExpressiveMorphingChip(
+                    selected = activeDetailFilterCount > 0,
+                    label = if (activeDetailFilterCount > 0) "상세 $activeDetailFilterCount" else "상세",
+                    leadingIcon = Icons.Outlined.Tune,
+                    onClick = { showDetailFilterSheet = true },
+                    selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                )
             }
 
-            // Show compact active detail filter pills ONLY when user has active detail filters
-            if (activeDetailFilterCount > 0) {
+            Spacer(Modifier.height(6.dp))
+
+            // Row 2: Direct ownership + recommended/library tag quick filters on first page
+            val quickTags = remember(state.availableTags, state.recommendedTags) {
+                (state.availableTags + state.recommendedTags).distinct().take(10)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OwnershipType.entries.forEach { ownership ->
+                    ExpressiveMorphingChip(
+                        selected = state.selectedOwnership == ownership,
+                        label = ownership.shortLabel(),
+                        leadingIcon = ownership.icon(),
+                        onClick = { onOwnershipFilterChange(ownership) },
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                }
+                quickTags.forEach { tag ->
+                    val isOwnedTag = tag in state.availableTags
+                    ExpressiveMorphingChip(
+                        selected = state.selectedTag == tag,
+                        label = if (isOwnedTag) "#$tag" else "추천 #$tag",
+                        onClick = { onTagFilterChange(tag) },
+                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                }
+            }
+
+            if (state.selectedShelf != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    state.selectedOwnership?.let { ownership ->
-                        ExpressiveMorphingChip(
-                            selected = true,
-                            label = "${ownership.displayName} ×",
-                            onClick = { onOwnershipFilterChange(ownership) },
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    state.selectedShelf?.let { shelf ->
-                        ExpressiveMorphingChip(
-                            selected = true,
-                            label = "$shelf ×",
-                            leadingIcon = Icons.Outlined.CollectionsBookmark,
-                            onClick = { onShelfFilterChange(shelf) },
-                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                    state.selectedTag?.let { tag ->
-                        ExpressiveMorphingChip(
-                            selected = true,
-                            label = "#$tag ×",
-                            onClick = { onTagFilterChange(tag) }
-                        )
-                    }
+                    ExpressiveMorphingChip(
+                        selected = true,
+                        label = "${state.selectedShelf} ×",
+                        leadingIcon = Icons.Outlined.CollectionsBookmark,
+                        onClick = { onShelfFilterChange(state.selectedShelf) },
+                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
                 }
             }
 
@@ -478,6 +500,7 @@ private fun HomeScreenContent(
                                     rowBooks.forEach { item ->
                                         BookshelfGridBookItem(
                                             item = item,
+                                            logicalToday = state.logicalToday,
                                             isSelectionMode = state.isSelectionMode,
                                             isSelected = item.book.id in state.selectedBookIds,
                                             onClick = {
@@ -677,19 +700,39 @@ private fun HomeScreenContent(
                     }
                 }
 
-                if (state.availableTags.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("정렬 기준", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LibrarySortOption.entries.forEach { option ->
+                            ExpressiveMorphingChip(
+                                selected = state.sortOption == option,
+                                label = option.displayName,
+                                onClick = { onSortOptionChange(option) }
+                            )
+                        }
+                    }
+                }
+
+                val sheetTags = (state.availableTags + state.recommendedTags).distinct()
+                if (sheetTags.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("태그", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("태그 (내 태그 · 추천 태그)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            state.availableTags.forEach { tag ->
+                            sheetTags.forEach { tag ->
+                                val isOwned = tag in state.availableTags
                                 ExpressiveMorphingChip(
                                     selected = state.selectedTag == tag,
-                                    label = "#$tag",
+                                    label = if (isOwned) "#$tag" else "추천 #$tag",
                                     onClick = { onTagFilterChange(tag) }
                                 )
                             }
@@ -1031,6 +1074,7 @@ private fun SelectionHeaderBar(
 @Composable
 private fun BookshelfGridBookItem(
     item: LibraryBookItem,
+    logicalToday: LocalDate,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -1040,6 +1084,7 @@ private fun BookshelfGridBookItem(
     val totalPages = item.book.totalPages
     val currentPage = item.latestSession.currentPage
     val progress = if (totalPages > 0) (currentPage.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f) else 0f
+    val isExpiredLibrary = item.book.isLibraryLoanExpired(logicalToday)
 
     Column(
         modifier = modifier
@@ -1059,11 +1104,45 @@ private fun BookshelfGridBookItem(
                 coverLocalPath = item.book.coverLocalPath,
                 contentDescription = item.book.title,
                 cornerRadius = 8.dp,
-                shadowElevation = 7.dp,
+                shadowElevation = if (isExpiredLibrary) 2.dp else 7.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
             )
+            if (isExpiredLibrary) {
+                // Subtle translucent veil indicating this library book is no longer in possession
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 8.dp, bottomEnd = 8.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.36f))
+                )
+            }
+            // Top-left ownership / returned-not-held icon badge
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp),
+                shape = CircleShape,
+                color = if (isExpiredLibrary) {
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f)
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                }
+            ) {
+                Icon(
+                    imageVector = if (isExpiredLibrary) Icons.Outlined.EventBusy else item.book.ownershipType.icon(),
+                    contentDescription = if (isExpiredLibrary) "반납 완료(미보유)" else item.book.ownershipType.displayName,
+                    tint = if (isExpiredLibrary) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier
+                        .padding(4.dp)
+                        .size(14.dp)
+                )
+            }
             if (isSelectionMode) {
                 Box(
                     modifier = Modifier
@@ -1079,6 +1158,19 @@ private fun BookshelfGridBookItem(
                         contentDescription = null,
                         tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+            } else if (item.book.rating > 0f) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                ) {
+                    CompactStarRatingBadge(
+                        rating = item.book.rating,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -1179,28 +1271,27 @@ private fun LibraryBookCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusBadge(item.latestSession.status)
+                    val isExpiredLibrary = item.book.isLibraryLoanExpired(logicalToday)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
-                            imageVector = item.book.ownershipType.icon(),
+                            imageVector = if (isExpiredLibrary) Icons.Outlined.EventBusy else item.book.ownershipType.icon(),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isExpiredLibrary) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
                         )
-                        val ownershipLabel = if (
-                            item.book.ownershipType == OwnershipType.LENT_OUT &&
-                            !item.book.lentTo.isNullOrBlank()
-                        ) {
-                            "대여:${item.book.lentTo}"
-                        } else {
-                            item.book.ownershipType.shortLabel()
+                        val ownershipLabel = when {
+                            isExpiredLibrary -> "도서관·미보유"
+                            item.book.ownershipType == OwnershipType.LENT_OUT && !item.book.lentTo.isNullOrBlank() ->
+                                "대여:${item.book.lentTo}"
+                            else -> item.book.ownershipType.shortLabel()
                         }
                         Text(
                             text = ownershipLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isExpiredLibrary) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1221,6 +1312,7 @@ private fun LibraryBookCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    CompactStarRatingBadge(rating = item.book.rating)
                 }
                 Text(
                     text = item.book.title,

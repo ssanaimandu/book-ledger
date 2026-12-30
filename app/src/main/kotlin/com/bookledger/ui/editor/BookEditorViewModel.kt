@@ -53,6 +53,7 @@ data class BookEditorUiState(
     val ownershipType: OwnershipType = OwnershipType.OWNED_PAPER,
     val lentTo: String = "",
     val shelfName: String = "",
+    val rating: Float = 0f,
     val source: BookSource = BookSource.MANUAL,
     val initialStatus: SessionStatus = SessionStatus.READING,
     val links: List<EditableLinkItem> = emptyList(),
@@ -80,7 +81,12 @@ class BookEditorViewModel(
     private val onShelfChanged: (suspend () -> Unit)? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(BookEditorUiState(isEditing = editingBookId != null))
+    private val _uiState = MutableStateFlow(
+        BookEditorUiState(
+            isEditing = editingBookId != null,
+            totalPages = if (editingBookId == null) DEFAULT_TOTAL_PAGES.toString() else ""
+        )
+    )
     val uiState: StateFlow<BookEditorUiState> = _uiState.asStateFlow()
 
     private val _effects = Channel<BookEditorUiEffect>(Channel.BUFFERED)
@@ -122,7 +128,7 @@ class BookEditorViewModel(
                 rawCategory = metadata.rawCategory,
                 categoryL1 = metadata.categoryL1,
                 categoryL2 = metadata.categoryL2.orEmpty(),
-                totalPages = if (metadata.totalPages > 0) metadata.totalPages.toString() else "",
+                totalPages = (if (metadata.totalPages > 0) metadata.totalPages else DEFAULT_TOTAL_PAGES).toString(),
                 coverUrl = metadata.coverUrl,
                 coverLocalPath = null,
                 customCoverBytes = null,
@@ -207,6 +213,7 @@ class BookEditorViewModel(
                     ownershipType = book.ownershipType,
                     lentTo = book.lentTo.orEmpty(),
                     shelfName = book.shelfName.orEmpty(),
+                    rating = book.rating,
                     source = book.source,
                     links = links.map { link ->
                         EditableLinkItem(
@@ -299,7 +306,13 @@ class BookEditorViewModel(
                                 rawCategory = metadata.rawCategory,
                                 categoryL1 = metadata.categoryL1,
                                 categoryL2 = metadata.categoryL2.orEmpty(),
-                                totalPages = if (metadata.totalPages > 0) metadata.totalPages.toString() else "",
+                                totalPages = if (metadata.totalPages > 0) {
+                                    metadata.totalPages.toString()
+                                } else if (editingBookId == null) {
+                                    DEFAULT_TOTAL_PAGES.toString()
+                                } else {
+                                    it.totalPages
+                                },
                                 coverUrl = metadata.coverUrl,
                                 source = metadata.source,
                                 links = primaryLinks
@@ -351,7 +364,8 @@ class BookEditorViewModel(
                 isPrimary = it.isPrimary
             )
         }
-        val parsedTotalPages = state.totalPages.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val parsedTotalPages = state.totalPages.toIntOrNull()?.takeIf { it > 0 }
+            ?: if (editingBookId == null) DEFAULT_TOTAL_PAGES else 0
         val parsedPubYear = state.pubYear.toIntOrNull()?.takeIf { it in 1000..9999 }
 
         _uiState.update { it.copy(isSaving = true, errorMessage = null) }
@@ -380,7 +394,8 @@ class BookEditorViewModel(
                         lentTo = state.lentTo.ifBlank { null },
                         updateLentTo = true,
                         shelfName = state.shelfName.ifBlank { null },
-                        updateShelfName = true
+                        updateShelfName = true,
+                        rating = state.rating
                     )
                     editingBookId
                 } else {
@@ -419,7 +434,8 @@ class BookEditorViewModel(
                         dueDate = state.dueDate.ifBlank { null },
                         ownershipType = state.ownershipType,
                         lentTo = state.lentTo.ifBlank { null },
-                        shelfName = state.shelfName.ifBlank { null }
+                        shelfName = state.shelfName.ifBlank { null },
+                        rating = state.rating
                     )
                 }
             }.fold(
@@ -445,5 +461,9 @@ class BookEditorViewModel(
                 }
             )
         }
+    }
+
+    companion object {
+        const val DEFAULT_TOTAL_PAGES = 999
     }
 }

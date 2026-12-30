@@ -8,6 +8,7 @@ import com.bookledger.data.local.prefs.UserPreferencesRepository
 import com.bookledger.data.repository.BookRepository
 import com.bookledger.domain.logic.LogicalDateProvider
 import com.bookledger.domain.model.BookSource
+import com.bookledger.domain.model.LibrarySortOption
 import com.bookledger.domain.model.LibraryViewMode
 import com.bookledger.domain.model.OwnershipType
 import com.bookledger.domain.model.SessionStatus
@@ -115,6 +116,54 @@ class HomeViewModelLibraryToolsTest {
         assertFalse(afterBulk.isSelectionMode)
         assertTrue("필독" in repository.findBook(id1)!!.tags)
         assertTrue("필독" in repository.findBook(id2)!!.tags)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun recommendsContextTagsAndSortsByRatingAuthorDueDateAndPages() = runBlocking {
+        val idA = repository.createBookWithInitialSession(
+            isbn13 = null, title = "알고리즘", subtitle = null, author = "다저자",
+            publisher = null, pubYear = null, rawCategory = null, categoryL1 = "기술과학",
+            categoryL2 = null, totalPages = 500, coverUrl = null, source = BookSource.MANUAL,
+            initialStatus = SessionStatus.READING, links = emptyList(),
+            dueDate = "2027-01-10", ownershipType = OwnershipType.LIBRARY, rating = 3.5f
+        )
+        val idB = repository.createBookWithInitialSession(
+            isbn13 = null, title = "소설집", subtitle = null, author = "가저자",
+            publisher = null, pubYear = null, rawCategory = null, categoryL1 = "문학",
+            categoryL2 = null, totalPages = 220, coverUrl = null, source = BookSource.MANUAL,
+            initialStatus = SessionStatus.DONE, links = emptyList(),
+            dueDate = "2027-01-02", ownershipType = OwnershipType.OWNED_PAPER, rating = 5.0f
+        )
+
+        val vm = HomeViewModel(
+            bookRepository = repository,
+            userPreferences = prefs,
+            logicalDateProvider = LogicalDateProvider()
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+
+        val loaded = withTimeout(5_000L) { vm.uiState.first { !it.isLoading && it.books.size == 2 } }
+        assertTrue("도서관" in loaded.recommendedTags)
+        assertTrue("인생책" in loaded.recommendedTags)
+        assertTrue("개발" in loaded.recommendedTags)
+
+        vm.onSortOptionChange(LibrarySortOption.RATING)
+        val byRating = withTimeout(5_000L) { vm.uiState.first { it.sortOption == LibrarySortOption.RATING } }
+        assertEquals(listOf(idB, idA), byRating.books.map { it.book.id })
+
+        vm.onSortOptionChange(LibrarySortOption.AUTHOR)
+        val byAuthor = withTimeout(5_000L) { vm.uiState.first { it.sortOption == LibrarySortOption.AUTHOR } }
+        assertEquals(listOf(idB, idA), byAuthor.books.map { it.book.id })
+
+        vm.onSortOptionChange(LibrarySortOption.DUE_DATE)
+        val byDue = withTimeout(5_000L) { vm.uiState.first { it.sortOption == LibrarySortOption.DUE_DATE } }
+        assertEquals(listOf(idB, idA), byDue.books.map { it.book.id })
+
+        vm.onSortOptionChange(LibrarySortOption.PAGES_DESC)
+        val byPages = withTimeout(5_000L) { vm.uiState.first { it.sortOption == LibrarySortOption.PAGES_DESC } }
+        assertEquals(listOf(idA, idB), byPages.books.map { it.book.id })
 
         collectJob.cancel()
     }

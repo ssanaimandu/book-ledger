@@ -17,6 +17,7 @@ import com.bookledger.domain.logic.UrlValidator
 import com.bookledger.domain.model.Book
 import com.bookledger.domain.model.BookLink
 import com.bookledger.domain.model.BookNote
+import com.bookledger.domain.model.BookRatingHelper
 import com.bookledger.domain.model.BookSource
 import com.bookledger.domain.model.BookTagHelper
 import com.bookledger.domain.model.EntryMode
@@ -196,7 +197,8 @@ class BookRepository(
         dueDate: String? = null,
         ownershipType: OwnershipType = OwnershipType.OWNED_PAPER,
         lentTo: String? = null,
-        shelfName: String? = null
+        shelfName: String? = null,
+        rating: Float = 0f
     ): Long {
         val now = nowMillis()
         val bookUuid = UUID.randomUUID().toString()
@@ -224,6 +226,7 @@ class BookRepository(
                     ownershipType = ownershipType.name,
                     lentTo = if (ownershipType == OwnershipType.LENT_OUT) lentTo?.trim()?.takeIf { it.isNotEmpty() } else null,
                     shelfName = shelfName?.trim()?.takeIf { it.isNotEmpty() },
+                    rating = BookRatingHelper.normalize(rating),
                     source = source.name,
                     createdAt = now,
                     updatedAt = now
@@ -301,7 +304,8 @@ class BookRepository(
         lentTo: String? = null,
         updateLentTo: Boolean = false,
         shelfName: String? = null,
-        updateShelfName: Boolean = false
+        updateShelfName: Boolean = false,
+        rating: Float? = null
     ) {
         val now = nowMillis()
         val normalizedCoverUrl = coverUrl?.takeIf { it.isNotBlank() }?.let(UrlValidator::normalizeToHttps)
@@ -343,6 +347,7 @@ class BookRepository(
                         existing.lentTo
                     },
                     shelfName = if (updateShelfName) shelfName?.trim()?.takeIf { it.isNotEmpty() } else existing.shelfName,
+                    rating = rating?.let(BookRatingHelper::normalize) ?: existing.rating,
                     updatedAt = now
                 )
             )
@@ -384,6 +389,14 @@ class BookRepository(
     suspend fun updateTotalPages(bookId: Long, totalPages: Int) {
         if (totalPages < 0) return
         database.bookDao().updateTotalPages(bookId, totalPages, nowMillis())
+    }
+
+    suspend fun updateRating(bookId: Long, rating: Float) {
+        database.bookDao().updateRating(
+            bookId = bookId,
+            rating = BookRatingHelper.normalize(rating),
+            updatedAt = nowMillis()
+        )
     }
 
     suspend fun deleteBook(bookId: Long) {

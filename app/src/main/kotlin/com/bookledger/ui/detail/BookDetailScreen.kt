@@ -100,6 +100,8 @@ import com.bookledger.domain.model.EntryMode
 import com.bookledger.domain.model.ReadingLog
 import com.bookledger.domain.model.SessionStatus
 import com.bookledger.ui.components.BlurredCoverBackdrop
+import com.bookledger.ui.components.ExpressiveSurfaceCard
+import com.bookledger.ui.components.HalfStarRatingBar
 import com.bookledger.ui.components.PageNumberOcr
 import com.bookledger.ui.components.PhotoEditorDialog
 import com.bookledger.ui.components.QuickLogBottomSheet
@@ -288,6 +290,46 @@ fun BookDetailScreen(
                             }
                         }
                     }
+                }
+            }
+
+            item {
+                var draftRating by remember(book.id, book.rating) { mutableStateOf(book.rating) }
+                ExpressiveSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "내 평가",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (draftRating > 0f) {
+                            TextButton(
+                                onClick = {
+                                    draftRating = 0f
+                                    viewModel.updateRating(0f)
+                                }
+                            ) {
+                                Text("초기화")
+                            }
+                        }
+                    }
+                    HalfStarRatingBar(
+                        rating = draftRating,
+                        onRatingChange = { draftRating = it },
+                        onRatingChangeFinished = { finalRating ->
+                            draftRating = finalRating
+                            viewModel.updateRating(finalRating)
+                        }
+                    )
+                    Text(
+                        text = "별을 좌우로 드래그하거나 탭해 0.0~5.0(반 개 단위)으로 평가하세요. (가족 책장에는 공유되지 않습니다)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
