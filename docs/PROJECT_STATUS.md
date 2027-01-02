@@ -15,7 +15,7 @@
 | Android DB 스키마 | Room DB **`SCHEMA_VERSION = 5`** (`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`, `MIGRATION_4_5`) |
 | Android 단위 테스트 | **99/99 통과** (`failures=0`, `errors=0`, `skipped=0`), Kotlin 컴파일러 경고 **0건** |
 | Release APK 크기 | **3.2 MB** (R8 축소·난독화, `arm64-v8a` 단일 ABI) |
-| 홈서버 스택 | Docker Compose 3컨테이너 (`bookledger-tailscale`, `bookledger-litellm`, `bookledger-api`) 모두 `healthy` |
+| 홈서버 스택 | Docker Compose 4컨테이너 (`bookledger-tailscale`, `bookledger-postgres`, `bookledger-litellm`, `bookledger-api`) 모두 `healthy` |
 | 홈서버 단위 테스트 | **18/18 통과** (`homeserver/bookledger-api/tests/test_api.py`) |
 | 운영 엔드포인트 | `https://bookledger.tail11f7a2.ts.net` (관리자 콘솔: `/admin`) |
 
@@ -45,7 +45,8 @@ flowchart LR
 
   subgraph HomeServer["홈서버 (/srv/bookledger, Rocky Linux 10.1 + SELinux)"]
     TS["bookledger-tailscale<br/>(443 Funnel / 6768 Tailnet-only)"]
-    API["bookledger-api<br/>(FastAPI + SQLite WAL, :8080)"]
+    API["bookledger-api<br/>(FastAPI, :8080)"]
+    PG["bookledger-postgres<br/>(PostgreSQL 19 Alpine, :5432)"]
     LLM["bookledger-litellm<br/>(LiteLLM Proxy, :4000)"]
     ORCA["호스트 Orca 서버<br/>(orca-serve.service, :6768)"]
   end
@@ -63,6 +64,7 @@ flowchart LR
   TS -->|"443 Funnel -> 127.0.0.1:8080"| API
   TS -.->|"6768 Tailnet-only -> 172.18.0.1:6768"| ORCA
   API -->|"http://127.0.0.1:4000/v1"| LLM
+  API -->|"127.0.0.1:5432 (psycopg pool)"| PG
   LLM --> GENAI
   API --> GOAUTH
   API --> NL
@@ -118,11 +120,12 @@ flowchart LR
 ## 4. 홈서버 상세 구성 (`homeserver/`)
 
 ### 컨테이너 및 볼륨 (`homeserver/docker-compose.yml`)
-- `bookledger-tailscale` (`tailscale/tailscale:stable`): `./ts-state`, `./tailscale:ro,Z`, `TS_USERSPACE=true`, `TS_SERVE_CONFIG=/config/serve.json`
+- `bookledger-tailscale` (`tailscale/tailscale:stable`): `./ts-state`, `./tailscale:ro,Z`, `TS_USERSPACE=true`, `TS_SERVE_CONFIG=/config/serve.json`, `mem_limit: 512m`
+- `bookledger-postgres` (`postgres:19-alpine`): `./pgdata:/var/lib/postgresql/data:Z` (`PGDATA=/var/lib/postgresql/data/pgdata`), `listen_addresses=127.0.0.1`, `mem_limit: 256m`, 포트 `127.0.0.1:5432`
 - `bookledger-litellm` (`ghcr.io/berriai/litellm:main-stable`): `./config.yaml:ro,Z`, `mem_limit: 768m`, 포트 `127.0.0.1:4000`
-- `bookledger-api` (`./bookledger-api` 빌드, Python 3.12-slim + uvicorn): `./data:/app/data:Z`, `mem_limit: 256m`, 포트 `127.0.0.1:8080`
+- `bookledger-api` (`./bookledger-api` 빌드, Python 3.12-slim + uvicorn + `psycopg[binary,pool]`): `./data:/app/data:Z`, `DATABASE_URL` 연동(미설정 시 SQLite 폴백), `mem_limit: 256m`, 포트 `127.0.0.1:8080`
 
-### SQLite 테이블 (`data/bookledger.db`, WAL 모드)
+### PostgreSQL 테이블 (`bookledger`, 로컬 단위 테스트 시 SQLite 폴백)
 1. `isbn_cache` — ISBN 서지정보 조회 캐시 (TTL 만료 관리)
 2. `backup_snapshots` — 사용자별 백업 메타데이터 (`.json` / `.blbak`, 상한 초과 시 자동 정리)
 3. `cover_files` — 사용자별 표지 이미지 메타데이터

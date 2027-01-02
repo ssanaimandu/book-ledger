@@ -111,7 +111,7 @@ def create_app(
     google_token_verifier: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
-    db = Database(cfg.db_path, cfg.backups_dir, cfg.covers_dir)
+    db = Database(cfg.db_path, cfg.backups_dir, cfg.covers_dir, database_url=cfg.database_url)
     runtime_cfg = RuntimeConfigProvider(cfg, db)
     session_manager = AdminSessionManager(
         cfg.admin_password,

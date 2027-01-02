@@ -23,7 +23,7 @@ from app.auth import (
     hash_token,
 )
 from app.config import USER_ID_RE, Settings
-from app.db import Database
+from app.db import Database, DatabaseIntegrityError
 from app.services.google_auth import normalize_google_email
 from app.services.runtime_config import ALLOWED_RUNTIME_KEYS, SECRET_KEYS, RuntimeConfigProvider
 from app.services.webhook import send_webhook
@@ -247,7 +247,7 @@ def build_admin_router(
                 token_plain=token,
                 google_email=google_email,
             )
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, DatabaseIntegrityError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"'{user_id}' 사용자가 이미 존재합니다.",
@@ -398,7 +398,7 @@ def build_admin_router(
                 token_plain=token,
                 google_email=google_email,
             )
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, DatabaseIntegrityError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"'{user_id}' 사용자가 이미 존재합니다.",

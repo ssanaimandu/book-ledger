@@ -1,25 +1,196 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import aiosqlite
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+    from psycopg_pool import AsyncConnectionPool
+except ImportError:  # pragma: no cover - optional in pure SQLite test environments
+    psycopg = None  # type: ignore[assignment]
+    dict_row = None  # type: ignore[assignment]
+    AsyncConnectionPool = None  # type: ignore[assignment]
+
+
+class DatabaseIntegrityError(Exception):
+    """Backend-agnostic unique/constraint violation error."""
+
+
+_PG_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS isbn_cache (
+        isbn13 TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        sources TEXT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        expires_at BIGINT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS backup_snapshots (
+        id BIGSERIAL PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        filename TEXT NOT NULL,
+        source_mode TEXT NOT NULL DEFAULT 'manual',
+        schema_version INTEGER NOT NULL,
+        app_version TEXT NOT NULL,
+        book_count INTEGER NOT NULL,
+        size_bytes BIGINT NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        UNIQUE(user_id, filename)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS cover_files (
+        user_id TEXT NOT NULL DEFAULT 'default',
+        cover_key TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size_bytes BIGINT NOT NULL,
+        sha256 TEXT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY(user_id, cover_key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        token_prefix TEXT NOT NULL,
+        token_plain TEXT,
+        google_email TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at BIGINT NOT NULL,
+        last_used_at BIGINT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS runtime_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at BIGINT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS api_logs (
+        id BIGSERIAL PRIMARY KEY,
+        user_id TEXT,
+        method TEXT NOT NULL,
+        path TEXT NOT NULL,
+        status_code INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        client_ip TEXT,
+        detail TEXT,
+        created_at BIGINT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS llm_usage_logs (
+        id BIGSERIAL PRIMARY KEY,
+        user_id TEXT,
+        task_type TEXT NOT NULL,
+        requested_model TEXT NOT NULL,
+        actual_model TEXT,
+        success INTEGER NOT NULL,
+        status_code INTEGER,
+        duration_ms INTEGER NOT NULL,
+        error_text TEXT,
+        created_at BIGINT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS monthly_reports (
+        user_id TEXT NOT NULL,
+        year_month TEXT NOT NULL,
+        input_hash TEXT NOT NULL,
+        report_json TEXT NOT NULL,
+        model_used TEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        PRIMARY KEY(user_id, year_month)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS family_shelf_items (
+        user_id TEXT NOT NULL,
+        isbn13 TEXT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY(user_id, isbn13)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_family_shelf_isbn ON family_shelf_items(isbn13)",
+    """
+    CREATE TABLE IF NOT EXISTS registration_requests (
+        id BIGSERIAL PRIMARY KEY,
+        google_email TEXT NOT NULL UNIQUE,
+        google_name TEXT NOT NULL DEFAULT '',
+        display_name TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        assigned_user_id TEXT,
+        created_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        reviewed_at BIGINT
+    )
+    """,
+)
+
 
 class Database:
-    def __init__(self, db_path: Path, backups_dir: Path, covers_dir: Path) -> None:
+    def __init__(
+        self,
+        db_path: Path,
+        backups_dir: Path,
+        covers_dir: Path,
+        database_url: str = "",
+    ) -> None:
         self.db_path = db_path
         self.backups_dir = backups_dir
         self.covers_dir = covers_dir
+        self.database_url = database_url.strip()
+        self._is_pg = self.database_url.lower().startswith(("postgresql://", "postgres://"))
         self._conn: aiosqlite.Connection | None = None
+        self._pg_pool: Any = None
+
+    @property
+    def is_postgres(self) -> bool:
+        return self._is_pg
+
+    def _sql(self, query: str) -> str:
+        if not self._is_pg:
+            return query
+        return query.replace("?", "%s")
 
     async def connect(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
         self.covers_dir.mkdir(parents=True, exist_ok=True)
 
+        if self._is_pg:
+            if AsyncConnectionPool is None or psycopg is None:
+                raise RuntimeError("psycopg[binary,pool] is required when DATABASE_URL is set")
+            pool = AsyncConnectionPool(
+                conninfo=self.database_url,
+                min_size=1,
+                max_size=5,
+                open=False,
+                kwargs={"row_factory": dict_row},
+            )
+            await pool.open(wait=True)
+            async with pool.connection() as conn:
+                for stmt in _PG_SCHEMA_STATEMENTS:
+                    await conn.execute(stmt)
+                await conn.commit()
+            self._pg_pool = pool
+            return
+
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = await aiosqlite.connect(self.db_path)
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA journal_mode = WAL;")
@@ -181,6 +352,9 @@ class Database:
             await conn.execute("ALTER TABLE users ADD COLUMN google_email TEXT")
 
     async def close(self) -> None:
+        if self._pg_pool is not None:
+            await self._pg_pool.close()
+            self._pg_pool = None
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
@@ -188,8 +362,66 @@ class Database:
     @property
     def conn(self) -> aiosqlite.Connection:
         if self._conn is None:
-            raise RuntimeError("Database is not connected")
+            raise RuntimeError("SQLite database is not connected")
         return self._conn
+
+    async def _fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Mapping[str, Any] | None:
+        if self._is_pg:
+            if self._pg_pool is None:
+                raise RuntimeError("PostgreSQL pool is not connected")
+            async with self._pg_pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(self._sql(query), params)
+                    return await cur.fetchone()
+        async with self.conn.execute(query, params) as cur:
+            return await cur.fetchone()
+
+    async def _fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[Mapping[str, Any]]:
+        if self._is_pg:
+            if self._pg_pool is None:
+                raise RuntimeError("PostgreSQL pool is not connected")
+            async with self._pg_pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(self._sql(query), params)
+                    return list(await cur.fetchall())
+        async with self.conn.execute(query, params) as cur:
+            return list(await cur.fetchall())
+
+    async def _execute(self, query: str, params: tuple[Any, ...] = ()) -> int:
+        if self._is_pg:
+            if self._pg_pool is None:
+                raise RuntimeError("PostgreSQL pool is not connected")
+            try:
+                async with self._pg_pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute(self._sql(query), params)
+                        rowcount = cur.rowcount or 0
+                    await conn.commit()
+                    return rowcount
+            except Exception as exc:
+                if psycopg is not None and isinstance(exc, psycopg.errors.IntegrityError):
+                    raise DatabaseIntegrityError(str(exc)) from exc
+                raise
+        try:
+            cur = await self.conn.execute(query, params)
+            await self.conn.commit()
+            return cur.rowcount or 0
+        except sqlite3.IntegrityError as exc:
+            raise DatabaseIntegrityError(str(exc)) from exc
+
+    async def _executemany(self, query: str, params_seq: Sequence[tuple[Any, ...]]) -> None:
+        if not params_seq:
+            return
+        if self._is_pg:
+            if self._pg_pool is None:
+                raise RuntimeError("PostgreSQL pool is not connected")
+            async with self._pg_pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.executemany(self._sql(query), params_seq)
+                await conn.commit()
+            return
+        await self.conn.executemany(query, params_seq)
+        await self.conn.commit()
 
     def user_backups_dir(self, user_id: str) -> Path:
         path = self.backups_dir / user_id
@@ -224,11 +456,10 @@ class Database:
     async def get_isbn_cache(self, isbn13: str) -> tuple[bool, dict[str, Any] | None]:
         """Returns (hit, payload). payload is None for a cached negative lookup."""
         now = int(time.time())
-        async with self.conn.execute(
+        row = await self._fetchone(
             "SELECT payload_json, expires_at FROM isbn_cache WHERE isbn13 = ?",
             (isbn13,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         if row is None or int(row["expires_at"]) <= now:
             return False, None
         parsed = json.loads(row["payload_json"])
@@ -242,7 +473,7 @@ class Database:
         ttl_seconds: int,
     ) -> None:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO isbn_cache (isbn13, payload_json, sources, updated_at, expires_at)
             VALUES (?, ?, ?, ?, ?)
@@ -254,14 +485,12 @@ class Database:
             """,
             (isbn13, json.dumps(payload, ensure_ascii=False), ",".join(sources), now, now + ttl_seconds),
         )
-        await self.conn.commit()
 
     async def count_valid_backups(self, user_id: str) -> int:
-        async with self.conn.execute(
+        row = await self._fetchone(
             "SELECT COUNT(*) AS cnt FROM backup_snapshots WHERE user_id = ? AND book_count > 0",
             (user_id,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         return int(row["cnt"]) if row else 0
 
     async def insert_backup_snapshot(
@@ -278,7 +507,7 @@ class Database:
         max_snapshots: int,
     ) -> dict[str, Any]:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO backup_snapshots
                 (user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, created_at)
@@ -286,21 +515,17 @@ class Database:
             """,
             (user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, now),
         )
-        await self.conn.commit()
 
         # Prune oldest snapshots strictly within this user's namespace
-        async with self.conn.execute(
+        rows = await self._fetchall(
             "SELECT id, filename FROM backup_snapshots WHERE user_id = ? ORDER BY created_at DESC, id DESC",
             (user_id,),
-        ) as cur:
-            rows = await cur.fetchall()
+        )
         for stale in rows[max_snapshots:]:
-            await self.conn.execute("DELETE FROM backup_snapshots WHERE id = ?", (stale["id"],))
+            await self._execute("DELETE FROM backup_snapshots WHERE id = ?", (stale["id"],))
             stale_path = self.resolve_backup_path(user_id, stale["filename"])
             if stale_path.exists():
                 stale_path.unlink(missing_ok=True)
-        if len(rows) > max_snapshots:
-            await self.conn.commit()
 
         return {
             "userId": user_id,
@@ -315,7 +540,7 @@ class Database:
         }
 
     async def list_backup_snapshots(self, user_id: str) -> list[dict[str, Any]]:
-        async with self.conn.execute(
+        rows = await self._fetchall(
             """
             SELECT user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, created_at
             FROM backup_snapshots
@@ -323,12 +548,11 @@ class Database:
             ORDER BY created_at DESC, id DESC
             """,
             (user_id,),
-        ) as cur:
-            rows = await cur.fetchall()
+        )
         return [self._row_to_snapshot(row) for row in rows]
 
     async def get_latest_backup_snapshot(self, user_id: str) -> dict[str, Any] | None:
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, created_at
             FROM backup_snapshots
@@ -337,20 +561,18 @@ class Database:
             LIMIT 1
             """,
             (user_id,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         return self._row_to_snapshot(row) if row else None
 
     async def get_backup_snapshot_by_name(self, user_id: str, filename: str) -> dict[str, Any] | None:
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, created_at
             FROM backup_snapshots
             WHERE user_id = ? AND filename = ?
             """,
             (user_id, filename),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         return self._row_to_snapshot(row) if row else None
 
     async def upsert_cover_file(
@@ -364,7 +586,7 @@ class Database:
         sha256: str,
     ) -> dict[str, Any]:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO cover_files (user_id, cover_key, filename, content_type, size_bytes, sha256, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -377,7 +599,6 @@ class Database:
             """,
             (user_id, cover_key, filename, content_type, size_bytes, sha256, now),
         )
-        await self.conn.commit()
         return {
             "userId": user_id,
             "coverKey": cover_key,
@@ -389,15 +610,14 @@ class Database:
         }
 
     async def get_cover_file(self, user_id: str, cover_key: str) -> dict[str, Any] | None:
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT user_id, cover_key, filename, content_type, size_bytes, sha256, updated_at
             FROM cover_files
             WHERE user_id = ? AND cover_key = ?
             """,
             (user_id, cover_key),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -411,7 +631,7 @@ class Database:
         }
 
     @staticmethod
-    def _row_to_snapshot(row: aiosqlite.Row) -> dict[str, Any]:
+    def _row_to_snapshot(row: Mapping[str, Any]) -> dict[str, Any]:
         return {
             "userId": row["user_id"],
             "filename": row["filename"],
@@ -438,14 +658,13 @@ class Database:
     ) -> dict[str, Any]:
         now = int(time.time())
         clean_email = (google_email or "").strip().lower() or None
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO users (user_id, display_name, token_hash, token_prefix, token_plain, google_email, is_active, created_at, last_used_at)
             VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)
             """,
             (user_id, display_name, token_hash, token_prefix, token_plain, clean_email, now),
         )
-        await self.conn.commit()
         return {
             "userId": user_id,
             "displayName": display_name,
@@ -459,14 +678,13 @@ class Database:
         }
 
     async def list_users(self) -> list[dict[str, Any]]:
-        async with self.conn.execute(
+        rows = await self._fetchall(
             """
             SELECT user_id, display_name, token_prefix, token_plain, google_email, is_active, created_at, last_used_at
             FROM users
             ORDER BY created_at ASC, user_id ASC
             """
-        ) as cur:
-            rows = await cur.fetchall()
+        )
         return [
             {
                 "userId": r["user_id"],
@@ -486,7 +704,7 @@ class Database:
         clean_email = email.strip().lower()
         if not clean_email:
             return None
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT user_id, display_name, token_plain, is_active, google_email
             FROM users
@@ -494,8 +712,7 @@ class Database:
             LIMIT 1
             """,
             (clean_email,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -508,19 +725,17 @@ class Database:
 
     async def update_user_google_email(self, user_id: str, google_email: str | None) -> bool:
         clean_email = (google_email or "").strip().lower() or None
-        cur = await self.conn.execute(
+        updated = await self._execute(
             "UPDATE users SET google_email = ? WHERE user_id = ?",
             (clean_email, user_id),
         )
-        await self.conn.commit()
-        return cur.rowcount > 0
+        return updated > 0
 
     async def get_user_by_token_hash(self, token_hash: str) -> dict[str, Any] | None:
-        async with self.conn.execute(
+        row = await self._fetchone(
             "SELECT user_id, display_name, is_active FROM users WHERE token_hash = ?",
             (token_hash,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -531,46 +746,41 @@ class Database:
 
     async def touch_user_last_used(self, user_id: str) -> None:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             "UPDATE users SET last_used_at = ? WHERE user_id = ?",
             (now, user_id),
         )
-        await self.conn.commit()
 
     async def update_user_active(self, user_id: str, is_active: bool) -> bool:
-        cur = await self.conn.execute(
+        updated = await self._execute(
             "UPDATE users SET is_active = ? WHERE user_id = ?",
             (1 if is_active else 0, user_id),
         )
-        await self.conn.commit()
-        return cur.rowcount > 0
+        return updated > 0
 
     async def rotate_user_token(
         self, user_id: str, new_token_hash: str, new_prefix: str, new_token_plain: str
     ) -> bool:
-        cur = await self.conn.execute(
+        updated = await self._execute(
             "UPDATE users SET token_hash = ?, token_prefix = ?, token_plain = ? WHERE user_id = ?",
             (new_token_hash, new_prefix, new_token_plain, user_id),
         )
-        await self.conn.commit()
-        return cur.rowcount > 0
+        return updated > 0
 
     async def delete_user(self, user_id: str) -> bool:
-        cur = await self.conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
-        await self.conn.commit()
-        return cur.rowcount > 0
+        deleted = await self._execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+        return deleted > 0
 
     # --- Runtime Settings ---
 
     async def get_all_runtime_settings(self) -> dict[str, str]:
-        async with self.conn.execute("SELECT key, value FROM runtime_settings") as cur:
-            rows = await cur.fetchall()
+        rows = await self._fetchall("SELECT key, value FROM runtime_settings")
         return {str(r["key"]): str(r["value"]) for r in rows}
 
     async def set_runtime_settings(self, values: dict[str, str]) -> None:
         now = int(time.time())
         for key, value in values.items():
-            await self.conn.execute(
+            await self._execute(
                 """
                 INSERT INTO runtime_settings (key, value, updated_at)
                 VALUES (?, ?, ?)
@@ -580,37 +790,33 @@ class Database:
                 """,
                 (key, value, now),
             )
-        await self.conn.commit()
 
     async def delete_runtime_setting(self, key: str) -> bool:
-        cur = await self.conn.execute("DELETE FROM runtime_settings WHERE key = ?", (key,))
-        await self.conn.commit()
-        return cur.rowcount > 0
+        deleted = await self._execute("DELETE FROM runtime_settings WHERE key = ?", (key,))
+        return deleted > 0
 
     # --- Overview / Maintenance ---
 
     async def get_overview_stats(self) -> dict[str, Any]:
-        async with self.conn.execute("SELECT COUNT(*) AS cnt FROM isbn_cache") as cur:
-            isbn_count = int((await cur.fetchone())["cnt"])
-        async with self.conn.execute(
+        isbn_row = await self._fetchone("SELECT COUNT(*) AS cnt FROM isbn_cache")
+        isbn_count = int(isbn_row["cnt"]) if isbn_row else 0
+        b_row = await self._fetchone(
             "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM backup_snapshots"
-        ) as cur:
-            b_row = await cur.fetchone()
-        async with self.conn.execute(
+        )
+        per_user_rows = await self._fetchall(
             """
             SELECT user_id, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes, MAX(created_at) AS latest_at
             FROM backup_snapshots
             GROUP BY user_id
             ORDER BY user_id ASC
             """
-        ) as cur:
-            per_user_rows = await cur.fetchall()
-        async with self.conn.execute("SELECT COUNT(*) AS cnt FROM cover_files") as cur:
-            cover_count = int((await cur.fetchone())["cnt"])
+        )
+        cover_row = await self._fetchone("SELECT COUNT(*) AS cnt FROM cover_files")
+        cover_count = int(cover_row["cnt"]) if cover_row else 0
         return {
             "isbnCacheCount": isbn_count,
-            "backupCount": int(b_row["cnt"]),
-            "backupTotalBytes": int(b_row["total_bytes"]),
+            "backupCount": int(b_row["cnt"]) if b_row else 0,
+            "backupTotalBytes": int(b_row["total_bytes"]) if b_row else 0,
             "coverFileCount": cover_count,
             "backupsByUser": [
                 {
@@ -624,36 +830,32 @@ class Database:
         }
 
     async def clear_isbn_cache(self) -> int:
-        cur = await self.conn.execute("DELETE FROM isbn_cache")
-        await self.conn.commit()
-        return cur.rowcount
+        return await self._execute("DELETE FROM isbn_cache")
 
     # --- S2: Admin backup browser ---
 
     async def list_all_backup_snapshots(self, user_id: str | None = None) -> list[dict[str, Any]]:
         if user_id:
             return await self.list_backup_snapshots(user_id)
-        async with self.conn.execute(
+        rows = await self._fetchall(
             """
             SELECT user_id, filename, source_mode, schema_version, app_version, book_count, size_bytes, sha256, created_at
             FROM backup_snapshots
             ORDER BY created_at DESC, id DESC
             LIMIT 200
             """
-        ) as cur:
-            rows = await cur.fetchall()
+        )
         return [self._row_to_snapshot(row) for row in rows]
 
     async def delete_backup_snapshot(self, user_id: str, filename: str) -> bool:
-        cur = await self.conn.execute(
+        deleted = await self._execute(
             "DELETE FROM backup_snapshots WHERE user_id = ? AND filename = ?",
             (user_id, filename),
         )
-        await self.conn.commit()
         path = self.resolve_backup_path(user_id, filename)
         if path.exists():
             path.unlink(missing_ok=True)
-        return cur.rowcount > 0
+        return deleted > 0
 
     # --- S3: API request logs ---
 
@@ -670,18 +872,17 @@ class Database:
         max_rows: int = 500,
     ) -> None:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO api_logs (user_id, method, path, status_code, duration_ms, client_ip, detail, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (user_id, method, path, status_code, duration_ms, client_ip, detail, now),
         )
-        await self.conn.execute(
+        await self._execute(
             "DELETE FROM api_logs WHERE id NOT IN (SELECT id FROM api_logs ORDER BY id DESC LIMIT ?)",
             (max_rows,),
         )
-        await self.conn.commit()
 
     async def list_api_logs(
         self,
@@ -698,7 +899,7 @@ class Database:
             params.append(f"{path_prefix}%")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(300, limit)))
-        async with self.conn.execute(
+        rows = await self._fetchall(
             f"""
             SELECT id, user_id, method, path, status_code, duration_ms, client_ip, detail, created_at
             FROM api_logs
@@ -707,8 +908,7 @@ class Database:
             LIMIT ?
             """,
             tuple(params),
-        ) as cur:
-            rows = await cur.fetchall()
+        )
         return [
             {
                 "id": int(r["id"]),
@@ -740,7 +940,7 @@ class Database:
         max_rows: int = 1000,
     ) -> None:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO llm_usage_logs
                 (user_id, task_type, requested_model, actual_model, success, status_code, duration_ms, error_text, created_at)
@@ -758,15 +958,14 @@ class Database:
                 now,
             ),
         )
-        await self.conn.execute(
+        await self._execute(
             "DELETE FROM llm_usage_logs WHERE id NOT IN (SELECT id FROM llm_usage_logs ORDER BY id DESC LIMIT ?)",
             (max_rows,),
         )
-        await self.conn.commit()
 
     async def get_llm_usage_stats(self, days: int = 7) -> dict[str, Any]:
         since = int(time.time()) - max(1, min(90, days)) * 86400
-        async with self.conn.execute(
+        model_rows = await self._fetchall(
             """
             SELECT
                 COALESCE(actual_model, requested_model) AS model,
@@ -780,9 +979,8 @@ class Database:
             ORDER BY total DESC
             """,
             (since,),
-        ) as cur:
-            model_rows = await cur.fetchall()
-        async with self.conn.execute(
+        )
+        recent_rows = await self._fetchall(
             """
             SELECT user_id, task_type, requested_model, actual_model, success, status_code, duration_ms, error_text, created_at
             FROM llm_usage_logs
@@ -791,8 +989,7 @@ class Database:
             LIMIT 25
             """,
             (since,),
-        ) as cur:
-            recent_rows = await cur.fetchall()
+        )
         total_calls = sum(int(r["total"]) for r in model_rows)
         return {
             "days": days,
@@ -803,7 +1000,7 @@ class Database:
                     "total": int(r["total"]),
                     "successCount": int(r["ok_count"] or 0),
                     "rateLimitCount": int(r["rate_limit_count"] or 0),
-                    "avgMs": int(round(r["avg_ms"] or 0)),
+                    "avgMs": int(round(float(r["avg_ms"] or 0))),
                 }
                 for r in model_rows
             ],
@@ -828,15 +1025,14 @@ class Database:
     async def get_monthly_report(
         self, user_id: str, year_month: str, input_hash: str
     ) -> dict[str, Any] | None:
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT report_json, model_used, created_at
             FROM monthly_reports
             WHERE user_id = ? AND year_month = ? AND input_hash = ?
             """,
             (user_id, year_month, input_hash),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -855,7 +1051,7 @@ class Database:
         model_used: str,
     ) -> int:
         now = int(time.time())
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO monthly_reports (user_id, year_month, input_hash, report_json, model_used, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -867,7 +1063,6 @@ class Database:
             """,
             (user_id, year_month, input_hash, json.dumps(report, ensure_ascii=False), model_used, now),
         )
-        await self.conn.commit()
         return now
 
     # --- N1: Family shared shelf (ISBN + owner only, no ratings) ---
@@ -875,13 +1070,12 @@ class Database:
     async def replace_family_shelf(self, user_id: str, isbn13_list: list[str]) -> int:
         now = int(time.time())
         deduped = list(dict.fromkeys(isbn13_list))
-        await self.conn.execute("DELETE FROM family_shelf_items WHERE user_id = ?", (user_id,))
+        await self._execute("DELETE FROM family_shelf_items WHERE user_id = ?", (user_id,))
         if deduped:
-            await self.conn.executemany(
+            await self._executemany(
                 "INSERT INTO family_shelf_items (user_id, isbn13, updated_at) VALUES (?, ?, ?)",
                 [(user_id, isbn, now) for isbn in deduped],
             )
-        await self.conn.commit()
         return len(deduped)
 
     async def find_family_owners_by_isbn(
@@ -905,8 +1099,7 @@ class Database:
                 ORDER BY f.updated_at ASC, f.user_id ASC
             """
             params = (isbn13,)
-        async with self.conn.execute(query, params) as cur:
-            rows = await cur.fetchall()
+        rows = await self._fetchall(query, params)
         results: list[dict[str, str]] = []
         for row in rows:
             uid = str(row["user_id"])
@@ -919,7 +1112,7 @@ class Database:
     # --- Google Signup / Registration Requests ---
 
     @staticmethod
-    def _row_to_registration_request(row: aiosqlite.Row) -> dict[str, Any]:
+    def _row_to_registration_request(row: Mapping[str, Any]) -> dict[str, Any]:
         return {
             "id": int(row["id"]),
             "googleEmail": row["google_email"],
@@ -937,7 +1130,7 @@ class Database:
         clean_email = email.strip().lower()
         if not clean_email:
             return None
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT id, google_email, google_name, display_name, note, status,
                    assigned_user_id, created_at, updated_at, reviewed_at
@@ -946,12 +1139,11 @@ class Database:
             LIMIT 1
             """,
             (clean_email,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         return self._row_to_registration_request(row) if row else None
 
     async def get_registration_request_by_id(self, request_id: int) -> dict[str, Any] | None:
-        async with self.conn.execute(
+        row = await self._fetchone(
             """
             SELECT id, google_email, google_name, display_name, note, status,
                    assigned_user_id, created_at, updated_at, reviewed_at
@@ -960,8 +1152,7 @@ class Database:
             LIMIT 1
             """,
             (request_id,),
-        ) as cur:
-            row = await cur.fetchone()
+        )
         return self._row_to_registration_request(row) if row else None
 
     async def upsert_registration_request(
@@ -977,7 +1168,7 @@ class Database:
         clean_google_name = google_name.strip()[:80]
         clean_display_name = display_name.strip()[:60]
         clean_note = note.strip()[:200]
-        await self.conn.execute(
+        await self._execute(
             """
             INSERT INTO registration_requests
                 (google_email, google_name, display_name, note, status, assigned_user_id, created_at, updated_at, reviewed_at)
@@ -993,13 +1184,12 @@ class Database:
             """,
             (clean_email, clean_google_name, clean_display_name, clean_note, now, now),
         )
-        await self.conn.commit()
         row = await self.get_registration_request_by_email(clean_email)
         assert row is not None
         return row
 
     async def list_registration_requests(self) -> list[dict[str, Any]]:
-        async with self.conn.execute(
+        rows = await self._fetchall(
             """
             SELECT id, google_email, google_name, display_name, note, status,
                    assigned_user_id, created_at, updated_at, reviewed_at
@@ -1007,15 +1197,13 @@ class Database:
             ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, updated_at DESC, id DESC
             LIMIT 100
             """
-        ) as cur:
-            rows = await cur.fetchall()
+        )
         return [self._row_to_registration_request(r) for r in rows]
 
     async def count_pending_registration_requests(self) -> int:
-        async with self.conn.execute(
+        row = await self._fetchone(
             "SELECT COUNT(*) AS cnt FROM registration_requests WHERE status = 'pending'"
-        ) as cur:
-            row = await cur.fetchone()
+        )
         return int(row["cnt"]) if row else 0
 
     async def mark_registration_request(
@@ -1025,7 +1213,7 @@ class Database:
         assigned_user_id: str | None = None,
     ) -> bool:
         now = int(time.time())
-        cur = await self.conn.execute(
+        updated = await self._execute(
             """
             UPDATE registration_requests
             SET status = ?, assigned_user_id = ?, reviewed_at = ?, updated_at = ?
@@ -1033,13 +1221,11 @@ class Database:
             """,
             (status_value, assigned_user_id, now, now, request_id),
         )
-        await self.conn.commit()
-        return cur.rowcount > 0
+        return updated > 0
 
     async def delete_registration_request(self, request_id: int) -> bool:
-        cur = await self.conn.execute(
+        deleted = await self._execute(
             "DELETE FROM registration_requests WHERE id = ?",
             (request_id,),
         )
-        await self.conn.commit()
-        return cur.rowcount > 0
+        return deleted > 0

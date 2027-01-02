@@ -40,6 +40,7 @@ class Settings:
     nl_api_key: str = ""
     google_books_api_key: str = ""
     google_oauth_client_id: str = DEFAULT_GOOGLE_OAUTH_CLIENT_ID
+    database_url: str = ""
     data_dir: Path = Path("/app/data")
     max_backup_snapshots: int = 30
     max_upload_bytes: int = 5 * 1024 * 1024
@@ -88,6 +89,7 @@ class Settings:
             nl_api_key=os.getenv("NL_API_KEY", "").strip(),
             google_books_api_key=os.getenv("GOOGLE_BOOKS_API_KEY", "").strip(),
             google_oauth_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID", DEFAULT_GOOGLE_OAUTH_CLIENT_ID).strip(),
+            database_url=os.getenv("DATABASE_URL", "").strip(),
             data_dir=Path(os.getenv("DATA_DIR", "/app/data")),
             max_backup_snapshots=max(1, int(os.getenv("MAX_BACKUP_SNAPSHOTS", "30"))),
             max_upload_bytes=max(1024, int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))),
