@@ -15,6 +15,21 @@ import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image, UnidentifiedImageError
+
+Image.MAX_IMAGE_PIXELS = 12_000_000
+
+_ADMIN_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self'; "
+    "font-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+_STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 from pydantic import BaseModel, Field
 
 from app.admin_routes import build_admin_router
@@ -92,9 +107,9 @@ def _validate_image_bytes(raw: bytes, max_bytes: int) -> tuple[str, str]:
         with Image.open(io.BytesIO(raw)) as img:
             img.verify()
             fmt = (img.format or "").upper()
-    except (UnidentifiedImageError, OSError, SyntaxError) as exc:
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError) as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid image file."
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or oversized image file."
         ) from exc
     if fmt not in FORMAT_TO_MEDIA_TYPE:
         raise HTTPException(
@@ -104,6 +119,18 @@ def _validate_image_bytes(raw: bytes, max_bytes: int) -> tuple[str, str]:
     return FORMAT_TO_MEDIA_TYPE[fmt]
 
 
+def extract_client_ip(request: Request) -> str:
+    """Resolve real client IP behind trusted local reverse proxy (Tailscale Serve/Funnel)."""
+    peer = request.client.host if request.client else ""
+    if peer in ("127.0.0.1", "::1", ""):
+        xff = request.headers.get("x-forwarded-for", "").strip()
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first
+    return peer or "unknown"
+
+
 def create_app(
     settings: Settings | None = None,
     lookup_service: BookLookupService | None = None,
@@ -111,7 +138,14 @@ def create_app(
     google_token_verifier: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
-    db = Database(cfg.db_path, cfg.backups_dir, cfg.covers_dir, database_url=cfg.database_url)
+    token_secret = cfg.api_token or cfg.admin_password or cfg.litellm_master_key
+    db = Database(
+        cfg.db_path,
+        cfg.backups_dir,
+        cfg.covers_dir,
+        database_url=cfg.database_url,
+        token_secret=token_secret,
+    )
     runtime_cfg = RuntimeConfigProvider(cfg, db)
     session_manager = AdminSessionManager(
         cfg.admin_password,
@@ -168,21 +202,55 @@ def create_app(
             await http_client.aclose()
             await db.close()
 
-    app = FastAPI(title="BookLedger HomeServer API", version=cfg.app_version, lifespan=lifespan)
+    app = FastAPI(
+        title="BookLedger HomeServer API",
+        version=cfg.app_version,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
 
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         start = time.monotonic()
         path = request.url.path
-        client_ip = request.client.host if request.client else None
+        client_ip = extract_client_ip(request)
+
+        # Defense-in-depth CSRF Origin check for state-changing /admin/api/* calls
+        if path.startswith("/admin/api/") and request.method.upper() in _STATE_CHANGING_METHODS:
+            origin = request.headers.get("origin", "").strip()
+            if origin:
+                from urllib.parse import urlparse
+                origin_host = (urlparse(origin).netloc or "").lower()
+                expected_host = (
+                    request.headers.get("x-forwarded-host")
+                    or request.headers.get("host")
+                    or ""
+                ).split(",")[0].strip().lower()
+                if expected_host and origin_host != expected_host:
+                    return JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content={"detail": "Cross-origin admin request blocked."},
+                    )
+
         response = await call_next(request)
         duration_ms = int((time.monotonic() - start) * 1000)
+
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if path == "/admin" or path.startswith("/admin/"):
+            response.headers.setdefault("Content-Security-Policy", _ADMIN_CSP)
+        if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
         should_log = (
             (path.startswith("/api/") and not (path == "/api/health" and client_ip in ("127.0.0.1", "::1")))
             or path == "/admin/api/login"
         )
-        if should_log and db._conn is not None:
+        if should_log and db.is_connected:
             try:
                 user_id = getattr(request.state, "user_id", None)
                 detail = getattr(request.state, "log_detail", None)
@@ -274,7 +342,7 @@ def create_app(
 
     @app.post("/api/auth/google")
     async def auth_with_google(body: GoogleAuthRequest, request: Request) -> dict[str, Any]:
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = extract_client_ip(request)
         rate_limiter.check(f"google_auth:{client_ip}", limit=15)
 
         eff = runtime_cfg.effective
@@ -374,7 +442,7 @@ def create_app(
 
     @app.post("/api/auth/google/register-request")
     async def request_google_registration(body: GoogleRegistrationRequest, request: Request) -> JSONResponse:
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = extract_client_ip(request)
         rate_limiter.check(f"google_register:{client_ip}", limit=5)
 
         eff = runtime_cfg.effective

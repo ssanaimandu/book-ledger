@@ -1,3 +1,9 @@
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   tailscale:
     image: tailscale/tailscale:stable
@@ -16,6 +22,10 @@ services:
       - ./ts-state:/var/lib/tailscale:Z
       - ./tailscale:/config:ro,Z
     mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "tailscale status --json | grep -Eq '\"BackendState\":[[:space:]]*\"Running\"'"]
       interval: 10s
@@ -41,6 +51,12 @@ services:
       - ./config.yaml:/app/config.yaml:ro,Z
     command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "127.0.0.1"]
     mem_limit: 768m
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)\""]
       interval: 20s
@@ -79,7 +95,16 @@ services:
       - VISION_RATE_LIMIT_PER_MIN=15
     volumes:
       - ./data:/app/data:Z
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     mem_limit: 256m
+    pids_limit: 64
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)\""]
       interval: 20s
@@ -104,6 +129,18 @@ services:
       - ./pgdata:/var/lib/postgresql/data:Z
     command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "shared_buffers=64MB", "-c", "max_connections=30", "-c", "effective_cache_size=128MB"]
     mem_limit: 256m
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER:-bookledger} -d $${POSTGRES_DB:-bookledger}"]
       interval: 15s

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import sqlite3
 import time
@@ -7,6 +9,12 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import aiosqlite
+
+try:
+    from cryptography.fernet import Fernet, InvalidToken
+except ImportError:  # pragma: no cover
+    Fernet = None  # type: ignore[assignment]
+    InvalidToken = Exception  # type: ignore[assignment,misc]
 
 try:
     import psycopg
@@ -144,12 +152,15 @@ _PG_SCHEMA_STATEMENTS: tuple[str, ...] = (
 
 
 class Database:
+    _TOKEN_ENC_PREFIX = "enc:v1:"
+
     def __init__(
         self,
         db_path: Path,
         backups_dir: Path,
         covers_dir: Path,
         database_url: str = "",
+        token_secret: str = "",
     ) -> None:
         self.db_path = db_path
         self.backups_dir = backups_dir
@@ -158,10 +169,52 @@ class Database:
         self._is_pg = self.database_url.lower().startswith(("postgresql://", "postgres://"))
         self._conn: aiosqlite.Connection | None = None
         self._pg_pool: Any = None
+        self._fernet: Any = None
+        cleaned_secret = token_secret.strip()
+        if cleaned_secret and Fernet is not None:
+            key = base64.urlsafe_b64encode(hashlib.sha256(cleaned_secret.encode("utf-8")).digest())
+            self._fernet = Fernet(key)
+
+    def _encrypt_token_plain(self, plain: str) -> str:
+        if not plain or self._fernet is None:
+            return plain
+        if plain.startswith(self._TOKEN_ENC_PREFIX):
+            return plain
+        return self._TOKEN_ENC_PREFIX + self._fernet.encrypt(plain.encode("utf-8")).decode("ascii")
+
+    def _decrypt_token_plain(self, stored: str | None) -> str | None:
+        if not stored:
+            return stored
+        if not stored.startswith(self._TOKEN_ENC_PREFIX):
+            return stored
+        if self._fernet is None:
+            return None
+        raw = stored[len(self._TOKEN_ENC_PREFIX):]
+        try:
+            return self._fernet.decrypt(raw.encode("ascii")).decode("utf-8")
+        except InvalidToken:
+            return None
+
+    async def _encrypt_existing_user_tokens(self) -> None:
+        if self._fernet is None:
+            return
+        rows = await self._fetchall("SELECT user_id, token_plain FROM users WHERE token_plain IS NOT NULL")
+        for row in rows:
+            val = row["token_plain"]
+            if val and not str(val).startswith(self._TOKEN_ENC_PREFIX):
+                enc = self._encrypt_token_plain(str(val))
+                await self._execute(
+                    "UPDATE users SET token_plain = ? WHERE user_id = ?",
+                    (enc, row["user_id"]),
+                )
 
     @property
     def is_postgres(self) -> bool:
         return self._is_pg
+
+    @property
+    def is_connected(self) -> bool:
+        return self._pg_pool is not None or self._conn is not None
 
     def _sql(self, query: str) -> str:
         if not self._is_pg:
@@ -188,6 +241,7 @@ class Database:
                     await conn.execute(stmt)
                 await conn.commit()
             self._pg_pool = pool
+            await self._encrypt_existing_user_tokens()
             return
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -309,6 +363,7 @@ class Database:
         await self._migrate_user_id_columns(conn)
         await conn.commit()
         self._conn = conn
+        await self._encrypt_existing_user_tokens()
 
     async def _migrate_user_id_columns(self, conn: aiosqlite.Connection) -> None:
         async with conn.execute("PRAGMA table_info(backup_snapshots)") as cur:
@@ -658,12 +713,13 @@ class Database:
     ) -> dict[str, Any]:
         now = int(time.time())
         clean_email = (google_email or "").strip().lower() or None
+        stored_plain = self._encrypt_token_plain(token_plain)
         await self._execute(
             """
             INSERT INTO users (user_id, display_name, token_hash, token_prefix, token_plain, google_email, is_active, created_at, last_used_at)
             VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL)
             """,
-            (user_id, display_name, token_hash, token_prefix, token_plain, clean_email, now),
+            (user_id, display_name, token_hash, token_prefix, stored_plain, clean_email, now),
         )
         return {
             "userId": user_id,
@@ -690,7 +746,7 @@ class Database:
                 "userId": r["user_id"],
                 "displayName": r["display_name"],
                 "tokenPrefix": r["token_prefix"],
-                "token": r["token_plain"] or r["token_prefix"],
+                "token": self._decrypt_token_plain(r["token_plain"]) or r["token_prefix"],
                 "googleEmail": r["google_email"],
                 "isActive": bool(r["is_active"]),
                 "createdAt": int(r["created_at"]),
@@ -718,7 +774,7 @@ class Database:
         return {
             "userId": row["user_id"],
             "displayName": row["display_name"],
-            "tokenPlain": row["token_plain"],
+            "tokenPlain": self._decrypt_token_plain(row["token_plain"]),
             "isActive": bool(row["is_active"]),
             "googleEmail": row["google_email"],
         }
@@ -761,9 +817,10 @@ class Database:
     async def rotate_user_token(
         self, user_id: str, new_token_hash: str, new_prefix: str, new_token_plain: str
     ) -> bool:
+        stored_plain = self._encrypt_token_plain(new_token_plain)
         updated = await self._execute(
             "UPDATE users SET token_hash = ?, token_prefix = ?, token_plain = ? WHERE user_id = ?",
-            (new_token_hash, new_prefix, new_token_plain, user_id),
+            (new_token_hash, new_prefix, stored_plain, user_id),
         )
         return updated > 0
 

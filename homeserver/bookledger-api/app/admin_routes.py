@@ -26,7 +26,7 @@ from app.config import USER_ID_RE, Settings
 from app.db import Database, DatabaseIntegrityError
 from app.services.google_auth import normalize_google_email
 from app.services.runtime_config import ALLOWED_RUNTIME_KEYS, SECRET_KEYS, RuntimeConfigProvider
-from app.services.webhook import send_webhook
+from app.services.webhook import send_webhook, validate_webhook_url
 
 STATIC_HTML = Path(__file__).parent / "static" / "admin.html"
 BACKUP_FILENAME_RE = re.compile(r"^bookledger_backup_[0-9_]+\.(json|blbak)$")
@@ -113,7 +113,9 @@ def build_admin_router(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="관리자 암호(BOOKLEDGER_ADMIN_PASSWORD)가 설정되지 않았습니다.",
             )
-        client_ip = request.client.host if request.client else "unknown"
+        peer = request.client.host if request.client else ""
+        xff = request.headers.get("x-forwarded-for", "").strip() if peer in ("127.0.0.1", "::1", "") else ""
+        client_ip = xff.split(",")[0].strip() if xff else (peer or "unknown")
         try:
             rate_limiter.check(f"admin_login:{client_ip}", limit=5)
         except HTTPException:
@@ -521,11 +523,13 @@ def build_admin_router(
                 text = str(raw_val).strip()
                 if text == "":
                     continue
-                if key == "webhook_url" and not text.startswith(("https://", "http://")):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="웹훅 URL은 https:// 또는 http:// 로 시작해야 합니다.",
-                    )
+                if key == "webhook_url":
+                    ok_url, url_err = validate_webhook_url(text, resolve_dns=False)
+                    if not ok_url:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=url_err,
+                        )
                 to_save[key] = text
             elif key in int_bounds:
                 lo, hi = int_bounds[key]
